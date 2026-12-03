@@ -24,6 +24,22 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
   final _req = TextEditingController();
   final _note = TextEditingController();
   late ReceiveAddress _addr = widget.wallet.receiveAddresses.last;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pickAddress());
+  }
+
+  /// Never hands out the primary address (index 0): a new wallet gets subaddress 1 the first time it receives.
+  /// Payers can't link each other's payments, and the main address stays unpublished (privacy now, and less for a
+  /// future quantum computer to study).
+  Future<void> _pickAddress() async {
+    final w = widget.wallet;
+    final a = _addr.index == 0 ? await w.newReceiveAddress('Payer 1') : _addr;
+    if (mounted) setState(() { _addr = a; _ready = true; });
+  }
 
   String get _link => PaymentUri(_addr.address,
           amount: CamoAmount.tryParse(_req.text), description: _note.text.trim().isEmpty ? null : _note.text.trim())
@@ -63,7 +79,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         child: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           const ScreenHeader('RECEIVE CAMO'),
           Center(
-            child: NotchBox(color: Gc.text, borderColor: Gc.text, padding: const EdgeInsets.all(18), child: QrView(_link)),
+            child: NotchBox(color: Gc.text, borderColor: Gc.text, padding: const EdgeInsets.all(18),
+                child: _ready ? QrView(_link) : const SizedBox(width: 200, height: 200, child: Center(child: CircularProgressIndicator()))),
           ),
           const SizedBox(height: 12),
           const Padding(
@@ -91,7 +108,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                   ),
                 ]),
                 const SizedBox(height: 4),
-                SelectableText(_link, style: Gt.pixel(20).copyWith(height: 1.3)),
+                SelectableText(_ready ? _link : '…', style: Gt.pixel(20).copyWith(height: 1.3)),
               ]),
             ),
           ),
