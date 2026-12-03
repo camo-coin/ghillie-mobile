@@ -50,6 +50,20 @@ void main() {
     expect(find.textContaining('"BOB"'), findsOneWidget);
   });
 
+  testWidgets('receive never shows the primary address: a new wallet gets subaddress 1', (t) async {
+    t.view.physicalSize = const Size(390, 844) * 3;
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final w = DemoWallet();
+    expect(w.receiveAddresses.last.index, 0);
+    await t.pumpWidget(GhillieApp(wallet: w, showIntro: false));
+    await t.tap(find.text('Receive'));
+    await t.pumpAndSettle();
+    expect(w.receiveAddresses.last.index, 1);
+    expect(find.textContaining('ADDRESS #1'), findsOneWidget);
+    expect(find.textContaining('ADDRESS #0'), findsNothing);
+  });
+
   testWidgets('opening scope: Skip enters the wallet', (t) async {
     t.view.physicalSize = const Size(390, 844) * 3;
     t.view.devicePixelRatio = 3;
