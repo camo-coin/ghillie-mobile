@@ -15,8 +15,8 @@ abstract final class Gc {
   static const text3 = Color(0xFF9AA593);
   static const link = Color(0xFFC9D6B8);
   static const olive = Color(0xFF8FA37A);
-  static const amber = Color(0xFFE0A63A);
-  static const danger = Color(0xFFE5704B);
+  static const amber = Color(0xFFF58A1F); // blaze orange, CAMO's accent (Dec 2026; was amber E0A63A)
+  static const danger = Color(0xFFE5484D); // red, kept clearly apart from the blaze-orange accent
 }
 
 /// VT323 pixel font for headings, labels, big numbers and addresses; Inter for body; JetBrains Mono for figures.
