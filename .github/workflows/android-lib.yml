@@ -24,7 +24,7 @@ jobs:
       - run: git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
       - name: get camo
-        run: git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/thedifference7717-sys/camo.git camo
+        run: git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/camo-coin/camo.git camo
       - name: restore depends cache
         uses: actions/cache@v5
         with:

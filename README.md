@@ -2,7 +2,7 @@
 
 Ghillie for iPhone, iPad and Android: the [CAMO](https://camocoin.org) wallet. Status: **groundwork** (Nov 2026).
 Planned release: Q1 2027, after CAMO mainnet (Dec 15, 2026). Desktop Ghillie lives in
-[thedifference7717-sys/ghillie](https://github.com/thedifference7717-sys/ghillie).
+[camo-coin/ghillie](https://github.com/camo-coin/ghillie).
 
 ## Rules (same as desktop Ghillie)
 - **No new cryptography.** Keys, addresses, decoy selection, signing and transaction building all happen in CAMO's
