@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git clone --depth 1 https://github.com/thedifference7717-sys/camo.git camo
+      - run: git clone --depth 1 https://github.com/camo-coin/camo.git camo
       - run: g++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -Icamo/src native/camo_wallet_ffi.cpp
 
   android:

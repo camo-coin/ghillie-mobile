@@ -26,4 +26,4 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 Fonts in assets/fonts are under the SIL Open Font License 1.1 (see the OFL-*.txt files).
 The wallet library linked in later builds is CAMO's (BSD-3), based on Monero; see
-https://github.com/thedifference7717-sys/camo/blob/main/LICENSE.
+https://github.com/camo-coin/camo/blob/main/LICENSE.
