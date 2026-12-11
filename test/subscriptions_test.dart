@@ -44,6 +44,48 @@ void main() {
     expect(again.isDue(DateTime(2027, 3, 4)), isFalse);
   });
 
+  test('weekly: due on its weekday and later that week, until paid that week', () {
+    // 2027-01-04 is a Monday
+    Subscription wk({int day = 1, String? paid, DateTime? start}) => Subscription(
+        id: 'w', name: 'Salary', address: miner, amount: CamoAmount.tryParse('70')!, day: day, weekly: true,
+        paidMonth: paid, start: start);
+    expect(Subscription.weekStart(DateTime(2027, 1, 7)), DateTime(2027, 1, 4));
+    expect(Subscription.weekStart(DateTime(2027, 1, 10)), DateTime(2027, 1, 4)); // Sunday belongs to the week before
+    expect(wk().isDue(DateTime(2027, 1, 4)), isTrue);
+    expect(wk().isDue(DateTime(2027, 1, 10)), isTrue);
+    expect(wk(day: 3).isDue(DateTime(2027, 1, 5)), isFalse); // Wednesday payment, Tuesday
+    expect(wk(day: 3).nextDate(DateTime(2027, 1, 5)), DateTime(2027, 1, 6));
+    final paid = wk().periodOf(DateTime(2027, 1, 6));
+    expect(paid, 'w2027-01-04');
+    expect(wk(paid: paid).isDue(DateTime(2027, 1, 8)), isFalse);
+    expect(wk(paid: paid).nextDate(DateTime(2027, 1, 8)), DateTime(2027, 1, 11));
+    expect(wk(paid: paid).isDue(DateTime(2027, 1, 11)), isTrue);
+    // across a month and a year end
+    expect(wk(day: 5, paid: 'w2027-12-27').nextDate(DateTime(2027, 12, 31)), DateTime(2028, 1, 7));
+    // a first date in the future
+    final later = wk(start: DateTime(2027, 2, 1));
+    expect(later.isDue(DateTime(2027, 1, 25)), isFalse);
+    expect(later.nextDate(DateTime(2027, 1, 25)), DateTime(2027, 2, 1));
+    // saved and read back; old monthly entries stay monthly
+    final again = Subscription.fromJson(wk(day: 7).toJson())!;
+    expect(again.weekly, isTrue);
+    expect(again.day, 7);
+    expect(Subscription.fromJson(sub().toJson())!.weekly, isFalse);
+    expect(Subscription.fromJson({...wk().toJson(), 'day': 8}), isNull);
+    // reminders work the same way
+    expect(plan([wk(day: 2)], DateTime(2027, 1, 4, 12)).single.$2, DateTime(2027, 1, 5, 9));
+  });
+
+  test('markPaid marks the week for weekly payments', () async {
+    final b = SubscriptionBook('w', store: MemorySubscriptionStore());
+    await b.load();
+    await b.put(Subscription(id: 'w', name: 'Salary', address: miner, amount: CamoAmount.tryParse('70')!, day: 1, weekly: true));
+    await b.markPaid('w', DateTime(2027, 1, 6));
+    expect(b.items.single.paidMonth, 'w2027-01-04');
+    expect(b.due(DateTime(2027, 1, 8)), isEmpty);
+    expect(b.due(DateTime(2027, 1, 11)).single.id, 'w');
+  });
+
   test('reminders: 9:00 on the next due day, skipped once passed, never names the payment', () async {
     final now = DateTime(2027, 1, 9, 12);
     expect(plan([sub(day: 10)], now).single.$2, DateTime(2027, 1, 10, 9));
@@ -139,6 +181,47 @@ void main() {
     await t.tap(find.byIcon(Icons.chevron_left));
     await t.pumpAndSettle();
     expect(find.text('None yet'), findsOneWidget);
+  });
+
+  testWidgets('add a weekly subscription: Every week, shown as "every <weekday>"', (t) async {
+    t.view.physicalSize = const Size(390, 844) * 3;
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final book = SubscriptionBook('w', store: MemorySubscriptionStore());
+    await book.load();
+    await t.pumpWidget(MaterialApp(home: SubscriptionsScreen(wallet: DemoWallet(), book: book)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('sub-add')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Every week'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Then every week on'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('sub-name')), 'Salary');
+    await t.enterText(find.byKey(const Key('sub-address')), miner);
+    await t.enterText(find.byKey(const Key('sub-amount')), '70');
+    await t.tap(find.byKey(const Key('sub-save')));
+    await t.pumpAndSettle();
+    expect(book.items.single.weekly, isTrue);
+    expect(book.items.single.day, DateTime.now().weekday);
+    expect(find.textContaining('70.00 CAMO · every '), findsOneWidget);
+    expect(find.text('DUE NOW'), findsOneWidget);
+  });
+
+  testWidgets('a paid weekly subscription shows "paid this week"', (t) async {
+    t.view.physicalSize = const Size(390, 844) * 3;
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final book = SubscriptionBook('w', store: MemorySubscriptionStore());
+    await book.load();
+    await book.put(Subscription(
+        id: 'w', name: 'Salary', address: miner, amount: CamoAmount.tryParse('70')!, day: 1, weekly: true,
+        paidMonth: 'w2027-01-04'));
+    await t.pumpWidget(MaterialApp(
+        home: SubscriptionsScreen(wallet: DemoWallet(), book: book, now: () => DateTime(2027, 1, 6))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('every Monday'), findsOneWidget);
+    expect(find.textContaining('Next: Jan 11'), findsOneWidget);
+    expect(find.textContaining('paid this week'), findsOneWidget);
   });
 
   testWidgets('a paid subscription shows its next date and "Pay now"', (t) async {
