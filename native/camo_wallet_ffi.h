@@ -43,7 +43,7 @@ const char *camo_wallet_subaddress_label(camo_wallet *w, uint32_t index);
 int camo_wallet_set_subaddress_label(camo_wallet *w, uint32_t index, const char *label);
 
 /* node and sync */
-int camo_wallet_connect(camo_wallet *w, const char *daemon_address, int trusted);
+int camo_wallet_connect(camo_wallet *w, const char *daemon_address, int trusted); /* trusted is honored only for 127.0.0.1/localhost/[::1] */
 int camo_wallet_start_refresh(camo_wallet *w); /* background refresh thread in the library */
 int camo_wallet_refresh_now(camo_wallet *w);
 uint64_t camo_wallet_height(camo_wallet *w);
