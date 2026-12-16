@@ -84,9 +84,27 @@ int camo_wallet_set_subaddress_label(camo_wallet *cw, uint32_t i, const char *la
   return 1;
 }
 
+// True only for a node on this device itself (127.0.0.1, localhost or [::1], with or without a port).
+static bool is_loopback(const char *daemon) {
+  std::string d = daemon ? daemon : "";
+  const auto scheme = d.find("://");
+  if (scheme != std::string::npos) d = d.substr(scheme + 3);
+  std::string host = d.substr(0, d.find('/'));
+  if (!host.empty() && host[0] == '[') {
+    const auto close = host.find(']');
+    if (close == std::string::npos || (close + 1 < host.size() && host[close + 1] != ':')) return false;
+    host = host.substr(0, close + 1);
+  } else {
+    host = host.substr(0, host.find(':'));
+  }
+  return host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+}
+
 int camo_wallet_connect(camo_wallet *cw, const char *daemon, int trusted) {
   if (!cw->w->init(daemon)) return 0;
-  cw->w->setTrustedDaemon(trusted != 0); // remote nodes stay untrusted: the library then hides real spends among decoys it picks itself
+  // A remote node is never trusted, whatever the caller asks: the library then picks the decoys itself and checks
+  // what the node sends, so the node can't learn or choose the real spend. Only a node on this device may be trusted.
+  cw->w->setTrustedDaemon(trusted != 0 && is_loopback(daemon));
   return 1;
 }
 int camo_wallet_start_refresh(camo_wallet *cw) {
