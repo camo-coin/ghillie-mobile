@@ -72,6 +72,10 @@ BigInt _u64(int v) => v >= 0 ? BigInt.from(v) : BigInt.from(v) + (BigInt.one << 
 CamoAmount _amt(int v) => CamoAmount.atomic(_u64(v));
 int _netCode(CamoNetwork n) => switch (n) { CamoNetwork.mainnet => 0, CamoNetwork.testnet => 1, CamoNetwork.stagenet => 2 };
 
+/// Phones sync from a remote node, so it is never trusted: the wallet library then picks the decoys itself and
+/// checks what the node sends, instead of letting the node choose them (which could expose the real spend).
+const _untrusted = 0;
+
 class FfiWallet extends WalletService {
   final _Lib _l;
   final _P _w;
@@ -105,7 +109,7 @@ class FfiWallet extends WalletService {
 
   static FfiWallet _start(_Lib l, _P w, String path, CamoNetwork network, String node) {
     if (w == nullptr) throw StateError(l.lastError().toDartString());
-    final ok = using((a) => l.connect(w, node.toNativeUtf8(allocator: a), 1));
+    final ok = using((a) => l.connect(w, node.toNativeUtf8(allocator: a), _untrusted));
     if (ok != 1) {
       final e = l.error(w).toDartString();
       l.close(w, 0);
@@ -194,7 +198,7 @@ class FfiWallet extends WalletService {
 
   @override
   Future<void> changeNode(String node) async {
-    final ok = using((a) => _l.connect(_w, node.toNativeUtf8(allocator: a), 1));
+    final ok = using((a) => _l.connect(_w, node.toNativeUtf8(allocator: a), _untrusted));
     if (ok != 1) throw StateError(_l.error(_w).toDartString());
     nodeAddress = node;
     onNodeChanged?.call(node);
