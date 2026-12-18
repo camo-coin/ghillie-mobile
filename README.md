@@ -34,7 +34,7 @@ Planned release: Q1 2027, after CAMO mainnet (Dec 15, 2026). Desktop Ghillie liv
    a password, wrong password refused, restore from the 25 words gives the same address, send 5 CAMO, receive exactly 5.
 3. **Android**: **engine done Nov 14**: `android-lib.yml` builds camo's wallet library with `contrib/depends`
    (NDK r17b) and links the bridge into `libcamo_wallet.so` (arm64-v8a, 17.7 MB, exactly the 33 `camo_*` functions,
-   only Android system libraries needed). CI's APK bundles it (`ghillie-android-stagenet`); without it: demo APK.
+   only Android system libraries needed). CI's APK bundles it (`ghillie-android-mainnet`); without it: demo APK.
 4. **iOS**: **engine done Nov 14**: `ios-lib.yml` runs `native/ios/build-ios-lib.sh` on a macOS runner: OpenSSL,
    libsodium, expat, unbound, ZeroMQ, Boost 1.84 from pinned, checksummed sources, then camo's wallet library, all in
    one static `libcamo_wallet.a` (arm64, iOS 15+); an iPhone test executable links against it. Build-only patch:
@@ -60,7 +60,7 @@ flutter run -d linux        # phone-sized window (Linux needs libsecret-1-dev fo
 ## Real wallet (development)
 `lib/wallet/ffi_wallet.dart` runs the screens on CAMO's real wallet library through `native/camo_wallet_ffi`.
 Linux dev build: set `CAMO_WALLET_LIB` (libcamo_wallet.so), `CAMO_WALLET` (wallet file), `CAMO_NODE` (host:port) and
-optionally `CAMO_NETWORK` (default stagenet); without them the app shows demo data.
+optionally `CAMO_NETWORK` (default mainnet; phone test builds: `--dart-define=CAMO_NETWORK=stagenet`); without them the app shows demo data.
 With them, the setup / unlock screens come first. Test: `bash native/test/run-regtest-dart.sh <libcamo_wallet.so> <dir with camod>`. Passed Nov 14, 2026: 5 CAMO sent
 to a labelled subaddress, fee 0.00123462, txid returned, receiver exactly 5.
 

@@ -49,7 +49,7 @@ jobs:
           RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w android-lib.yml -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
           if [ -n "$RUN" ] && gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n android-libcamo_wallet-arm64-v8a -D engine; then
             mkdir -p android/app/src/main/jniLibs/arm64-v8a && cp engine/libcamo_wallet.so android/app/src/main/jniLibs/arm64-v8a/
-            echo "name=ghillie-android-stagenet" >> "$GITHUB_OUTPUT"; echo "engine from run $RUN"
+            echo "name=ghillie-android-mainnet" >> "$GITHUB_OUTPUT"; echo "engine from run $RUN"
           else
             echo "name=ghillie-android-demo" >> "$GITHUB_OUTPUT"; echo "no engine yet: demo build"
           fi
@@ -84,7 +84,7 @@ jobs:
           if [ -n "$RUN" ] && gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n ios-libcamo_wallet-arm64 -D ios/Engine; then
             # linked into the app; the Dart side finds it with DynamicLibrary.process()
             echo 'OTHER_LDFLAGS = $(inherited) -force_load "$(PROJECT_DIR)/Engine/libcamo_wallet.a" -lc++ -liconv -lz -framework Security -framework SystemConfiguration' > ios/Flutter/Engine.xcconfig
-            echo "name=ghillie-ios-stagenet-unsigned" >> "$GITHUB_OUTPUT"; echo "engine from run $RUN"
+            echo "name=ghillie-ios-mainnet-unsigned" >> "$GITHUB_OUTPUT"; echo "engine from run $RUN"
           else
             echo "name=ghillie-ios-demo-unsigned" >> "$GITHUB_OUTPUT"; echo "no engine yet: demo build"
           fi
@@ -94,7 +94,7 @@ jobs:
           channel: stable
       - run: flutter build ios --debug --no-codesign
       - name: engine functions present in the app
-        if: steps.engine.outputs.name == 'ghillie-ios-stagenet-unsigned'
+        if: steps.engine.outputs.name == 'ghillie-ios-mainnet-unsigned'
         run: |
           BIN=build/ios/iphoneos/Runner.app/Runner
           N=$( (nm -gU "$BIN"; for f in build/ios/iphoneos/Runner.app/*.dylib; do [ -f "$f" ] && nm -gU "$f"; done) 2>/dev/null | grep -c ' T _camo_' || true)
