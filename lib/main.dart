@@ -150,6 +150,8 @@ class _GhillieAppState extends State<GhillieApp> with WidgetsBindingObserver {
 
   void _lock({bool turnOnQuickUnlock = false}) {
     PasswordCheck.forget();
+    // close every screen pushed on top (recovery words, send, dialogs): locking must never leave them showing
+    _nav.currentState?.popUntil((r) => r.isFirst);
     final w = _wallet;
     setState(() {
       _wallet = null;
