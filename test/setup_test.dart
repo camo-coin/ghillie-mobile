@@ -216,6 +216,24 @@ void sensitiveTest() {
     expect(find.byKey(const Key('sensitive-cover')), findsNothing);
   });
 
+  testWidgets('the restore words are covered in the background and cleared on BACK', (t) async {
+    await phone(t);
+    await t.pumpWidget(GhillieApp(vault: DemoVault(), showIntro: false));
+    await tapKey(t, 'setup-restore');
+    await t.enterText(find.byKey(const Key('setup-words')), 'abbey abbey abbey');
+    expect(find.byKey(const Key('sensitive-cover')), findsNothing);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    expect(find.byKey(const Key('sensitive-cover')), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    await t.scrollUntilVisible(find.text('BACK'), 200, scrollable: find.byType(Scrollable).first);
+    await t.tap(find.text('BACK'));
+    await t.pumpAndSettle();
+    await tapKey(t, 'setup-restore');
+    expect(find.text('abbey abbey abbey'), findsNothing);
+  });
+
   testWidgets('leaving the app during setup locks the new words behind the password', (t) async {
     await phone(t);
     await t.pumpWidget(GhillieApp(vault: DemoVault(), showIntro: false));

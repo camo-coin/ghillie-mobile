@@ -220,15 +220,22 @@ class FfiWallet extends WalletService {
     _preparedKey = null;
     final err = await Isolate.run(() => _prepareOff(lib, w, address, amt, sweep, pr));
     if (err != null) throw StateError(err);
-    _preparedKey = _key(address, amount, sweepAll, priority);
-    return SendDraft(address: address, amount: _amt(_l.prepAmount(_w)), sweepAll: sweepAll, priority: priority, fee: _amt(_l.prepFee(_w)));
+    final draft = SendDraft(address: address, amount: _amt(_l.prepAmount(_w)), sweepAll: sweepAll, priority: priority, fee: _amt(_l.prepFee(_w)));
+    // keyed on the draft as shown for review (for "Send max" that is the swept amount, not the 0 typed in)
+    _preparedKey = _key(address, draft.amount, sweepAll, priority);
+    return draft;
   }
 
   @override
   Future<String> commitSend(SendDraft draft) async {
-    // broadcast exactly the transaction that was reviewed; rebuild only if the draft changed since
+    // broadcast exactly the transaction that was reviewed; rebuild only if the library's pending transaction is for
+    // another draft, and never send more than was reviewed: a rebuilt "Send max" sweeps the balance as it is now
     if (_preparedKey != _key(draft.address, draft.amount, draft.sweepAll, draft.priority)) {
-      await prepareSend(address: draft.address, amount: draft.amount, sweepAll: draft.sweepAll, priority: draft.priority);
+      final again = await prepareSend(address: draft.address, amount: draft.amount, sweepAll: draft.sweepAll, priority: draft.priority);
+      if (again.amount.atomic != draft.amount.atomic || again.fee.atomic > draft.fee.atomic) {
+        _preparedKey = null;
+        throw StateError('The payment changed since you reviewed it (your balance or the fee moved). Nothing was sent. Please review it again.');
+      }
     }
     final (lib, w) = (_l.path, _w.address);
     final (txid, err) = await Isolate.run(() => _commitOff(lib, w));
