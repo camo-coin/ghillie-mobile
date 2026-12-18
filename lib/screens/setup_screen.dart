@@ -137,6 +137,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   }
 
   void _go(_Step s) => setState(() {
+        if (_step == _Step.restore && s != _Step.restore) _words.clear(); // don't keep typed words for next time
         _step = s;
         _error = null;
       });
@@ -210,6 +211,7 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
         final p = _passwordProblem();
         if (p != null) throw StateError(p);
         final w = await widget.vault.restore(words, _pw.text, h);
+        _words.clear();
         await WalletMeta.recordRestored(w, h);
         await _ready(w, _pw.text);
       });
@@ -368,7 +370,10 @@ class _SetupScreenState extends State<SetupScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final page = _page(context);
-    return _step == _Step.showWords || _step == _Step.checkWords ? Sensitive(child: page) : page;
+    // every step that shows seed words, including the 25 typed in to restore
+    return _step == _Step.showWords || _step == _Step.checkWords || _step == _Step.restore
+        ? Sensitive(child: page)
+        : page;
   }
 
   Widget _page(BuildContext context) => Scaffold(
