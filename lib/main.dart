@@ -21,12 +21,12 @@ import 'wallet/ffi_wallet.dart';
 import 'wallet/network.dart';
 import 'wallet/wallet_service.dart';
 
-/// Phones: if the wallet engine is in the app (libcamo_wallet), the real wallet runs on STAGENET for now, with the
+/// Phones: if the wallet engine is in the app (libcamo_wallet), the real wallet runs on MAINNET (real CAMO), with the
 /// wallet file in the app's private folder and a node the user enters. Without the engine: demo data.
+/// Test builds for stagenet: `flutter build ... --dart-define=CAMO_NETWORK=stagenet` (separate wallet file).
 /// Desktop development: set CAMO_WALLET_LIB (path to libcamo_wallet.so), CAMO_WALLET (wallet file) and CAMO_NODE
-/// (host:port); CAMO_NETWORK = mainnet|stagenet|testnet (default stagenet). Without them: demo data.
-/// The project's public read-only stagenet node for phones (AWS seed, `deploy-seed-node.sh --public-rpc`, Nov 14).
-const stagenetPhoneNode = '3.134.132.214:39749';
+/// (host:port); CAMO_NETWORK = mainnet|stagenet|testnet (default mainnet). Without them: demo data.
+const buildNetwork = String.fromEnvironment('CAMO_NETWORK', defaultValue: 'mainnet');
 
 /// The wallet locks itself after this long without a touch, or after this long in the background (Gh0st, Nov 17: 7:17).
 const autoLockAfter = Duration(minutes: 7, seconds: 17);
@@ -36,16 +36,17 @@ Future<void> main() async {
   final env = Platform.environment;
   WalletVault? vault;
   if (env['CAMO_WALLET_LIB'] != null && env['CAMO_WALLET'] != null && env['CAMO_NODE'] != null) {
-    final net = CamoNetwork.values.firstWhere((n) => n.name == env['CAMO_NETWORK'], orElse: () => CamoNetwork.stagenet);
+    final net = networkNamed(env['CAMO_NETWORK']);
     vault = FfiVault(libPath: env['CAMO_WALLET_LIB']!, path: env['CAMO_WALLET']!, network: net, node: env['CAMO_NODE']!);
   } else if (Platform.isAndroid || Platform.isIOS) {
     try {
       final dir = await getApplicationSupportDirectory();
+      final net = networkNamed(buildNetwork);
       vault = FfiVault(
           libPath: Platform.isAndroid ? 'libcamo_wallet.so' : null,
-          path: '${dir.path}/stagenet-wallet',
-          network: CamoNetwork.stagenet,
-          defaultNode: stagenetPhoneNode,
+          path: '${dir.path}/${walletFileName(net)}',
+          network: net,
+          defaultNode: suggestedNode(net),
           askNode: true);
       vault.hasWallet; // fails here if the engine is not in this build
       quickUnlock = DeviceQuickUnlock(isIOS: Platform.isIOS); // only with the real wallet; opt-in per wallet
