@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghillie/main.dart';
+import 'package:ghillie/screens/recovery_words_screen.dart';
 import 'package:ghillie/screens/settings_screen.dart';
 import 'package:ghillie/wallet/demo_wallet.dart';
+import 'package:ghillie/wallet/password_check.dart';
 import 'package:ghillie/wallet/quick_unlock.dart';
 import 'package:ghillie/wallet/vault.dart';
 import 'package:ghillie/wallet/wallet_service.dart';
@@ -507,5 +509,31 @@ void lockToIntroTest() {
       await t.pump(const Duration(milliseconds: 100));
     }
     expect(find.byKey(const Key('setup-pw')), findsOneWidget); // locked
+  });
+
+  testWidgets('auto-lock closes the recovery words screen', (t) async {
+    await phone(t);
+    final v = DemoVault();
+    await v.restore(DemoVault.sampleWords, 'correct horse', 0);
+    await t.pumpWidget(GhillieApp(vault: v, showIntro: false));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.enterText(find.byKey(const Key('setup-pw')), 'correct horse');
+    await t.tap(find.byKey(const Key('setup-unlock')));
+    for (var k = 0; k < 10; k++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.tap(find.bySemanticsLabel('Settings'));
+    await t.pumpAndSettle();
+    await tapKey(t, 'settings-words');
+    await t.enterText(find.byKey(const Key('words-pw')), 'correct horse');
+    await tapKey(t, 'words-pw-go');
+    expect(find.byType(RecoveryWordsScreen), findsOneWidget);
+    await t.pump(const Duration(minutes: 7, seconds: 18));
+    for (var k = 0; k < 10; k++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(PasswordCheck.known, isFalse);
+    expect(find.byType(RecoveryWordsScreen), findsNothing);
+    expect(find.text(' 3 only'), findsNothing);
   });
 }
