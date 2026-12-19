@@ -1,6 +1,6 @@
 // Copyright (c) 2026, The CAMO Project. BSD-3-Clause, see LICENSE.
 //
-// Saved monthly payments ("subscriptions"). Ghillie never sends on its own: on the day, a payment shows as due
+// Saved weekly or monthly payments ("subscriptions"). Ghillie never sends on its own: on the day, a payment shows as due
 // and the user pays it with one tap (Send opens filled in, the normal review + confirm follows).
 // Why not automatic: a wallet that pays by itself must keep its keys unlocked in the background, and phones do not
 // run apps on a schedule anyway.
@@ -16,13 +16,30 @@ class Subscription {
   final String name;
   final String address;
   final CamoAmount amount;
-  final int day; // 1..31; in shorter months a 29/30/31 payment falls on the last day
-  final String? paidMonth; // 'yyyy-mm' of the last payment made from Ghillie
+  /// Monthly: day of the month, 1..31 (in shorter months a 29/30/31 payment falls on the last day).
+  /// Weekly: day of the week, 1..7 (Monday = 1, as DateTime.weekday).
+  final int day;
+  final bool weekly;
+  final String? paidMonth; // the period last paid from Ghillie: 'yyyy-mm', or for weekly 'w' + that week's Monday
   final DateTime? start; // first payment date; never due before it
   const Subscription(
-      {required this.id, required this.name, required this.address, required this.amount, required this.day, this.paidMonth, this.start});
+      {required this.id,
+      required this.name,
+      required this.address,
+      required this.amount,
+      required this.day,
+      this.weekly = false,
+      this.paidMonth,
+      this.start});
 
   static String monthOf(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+  /// Monday of the week that holds `d` (date only).
+  static DateTime weekStart(DateTime d) => DateTime(d.year, d.month, d.day - (d.weekday - 1));
+  static String weekOf(DateTime d) => 'w${_ymd(weekStart(d))}';
+
+  /// The key of the payment period that holds `d`: its month, or its week for weekly payments.
+  String periodOf(DateTime d) => weekly ? weekOf(d) : monthOf(d);
 
   static int _daysIn(int year, int month) => DateTime(year, month + 1, 0).day;
 
@@ -31,13 +48,22 @@ class Subscription {
 
   bool _beforeStart(DateTime d) => start != null && DateTime(d.year, d.month, d.day).isBefore(start!);
 
-  bool isDue(DateTime now) => !_beforeStart(now) && now.day >= dayIn(now.year, now.month) && paidMonth != monthOf(now);
+  bool isDue(DateTime now) =>
+      !_beforeStart(now) &&
+      (weekly ? now.weekday >= day : now.day >= dayIn(now.year, now.month)) &&
+      paidMonth != periodOf(now);
 
   /// The next date this payment is (or was) due, today included when it is still unpaid.
   DateTime nextDate(DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
     if (_beforeStart(now)) return start!;
     if (isDue(now)) return today;
+    if (weekly) {
+      final monday = weekStart(now);
+      final thisWeek = DateTime(monday.year, monday.month, monday.day + day - 1);
+      if (paidMonth != weekOf(now) && !thisWeek.isBefore(today)) return thisWeek;
+      return DateTime(thisWeek.year, thisWeek.month, thisWeek.day + 7);
+    }
     final thisMonth = DateTime(now.year, now.month, dayIn(now.year, now.month));
     if (paidMonth != monthOf(now) && !thisMonth.isBefore(today)) return thisMonth;
     final next = DateTime(now.year, now.month + 1, 1);
@@ -46,12 +72,13 @@ class Subscription {
 
   Subscription copyWith({String? name, String? address, CamoAmount? amount, int? day, String? paidMonth}) => Subscription(
       id: id, name: name ?? this.name, address: address ?? this.address, amount: amount ?? this.amount,
-      day: day ?? this.day, paidMonth: paidMonth ?? this.paidMonth, start: start);
+      day: day ?? this.day, weekly: weekly, paidMonth: paidMonth ?? this.paidMonth, start: start);
 
   static String _ymd(DateTime d) => '${monthOf(d)}-${d.day.toString().padLeft(2, '0')}';
 
   Map<String, Object?> toJson() => {
         'id': id, 'name': name, 'address': address, 'amount': amount.toPlain(), 'day': day, 'paid': paidMonth,
+        if (weekly) 'every': 'week',
         if (start != null) 'start': _ymd(start!),
       };
 
@@ -59,9 +86,10 @@ class Subscription {
     if (j is! Map) return null;
     final amount = CamoAmount.tryParse('${j['amount']}');
     final day = j['day'];
-    if (amount == null || day is! int || day < 1 || day > 31) return null;
+    final weekly = j['every'] == 'week'; // saved before weekly existed: monthly
+    if (amount == null || day is! int || day < 1 || day > (weekly ? 7 : 31)) return null;
     return Subscription(
-        id: '${j['id']}', name: '${j['name']}', address: '${j['address']}', amount: amount, day: day,
+        id: '${j['id']}', name: '${j['name']}', address: '${j['address']}', amount: amount, day: day, weekly: weekly,
         paidMonth: j['paid'] as String?,
         start: j['start'] is String ? DateTime.tryParse(j['start'] as String) : null);
   }
@@ -138,7 +166,7 @@ class SubscriptionBook extends ChangeNotifier {
     } else {
       _items[i] = s;
     }
-    _items.sort((a, b) => a.day.compareTo(b.day));
+    _items.sort((a, b) => a.weekly != b.weekly ? (a.weekly ? -1 : 1) : a.day.compareTo(b.day)); // weekly first
     await _save();
   }
 
@@ -150,7 +178,7 @@ class SubscriptionBook extends ChangeNotifier {
   Future<void> markPaid(String id, DateTime now) async {
     final i = _items.indexWhere((x) => x.id == id);
     if (i < 0) return;
-    _items[i] = _items[i].copyWith(paidMonth: Subscription.monthOf(now));
+    _items[i] = _items[i].copyWith(paidMonth: _items[i].periodOf(now));
     await _save();
   }
 }

@@ -11,9 +11,10 @@ import 'send_screen.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 String _date(DateTime d) => '${_months[d.month - 1]} ${d.day}';
+const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 String _ordinal(int n) => '$n${n >= 11 && n <= 13 ? 'th' : switch (n % 10) { 1 => 'st', 2 => 'nd', 3 => 'rd', _ => 'th' }}';
 
-/// Saved monthly payments. Nothing is ever sent automatically: a due payment is paid with one tap, through the
+/// Saved weekly or monthly payments. Nothing is ever sent automatically: a due payment is paid with one tap, through the
 /// normal Send review and confirmation.
 class SubscriptionsScreen extends StatelessWidget {
   final WalletService wallet;
@@ -51,7 +52,7 @@ class SubscriptionsScreen extends StatelessWidget {
                     if (book.items.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text('No subscriptions yet. Add one for anything you pay every month.',
+                        child: Text('No subscriptions yet. Add one for anything you pay every week or every month.',
                             style: Gt.body(14, color: Gc.text3)),
                       ),
                     for (final s in book.items) ...[
@@ -98,9 +99,12 @@ class _SubRow extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(s.name, style: Gt.body(16, weight: FontWeight.w600)),
               const SizedBox(height: 2),
-              Text('${s.amount.format(minDecimals: 2)} CAMO · ${s.day == 31 ? 'last day' : 'day ${s.day}'} of each month', style: Gt.body(13, color: Gc.text2)),
+              Text(
+                  '${s.amount.format(minDecimals: 2)} CAMO · '
+                  '${s.weekly ? 'every ${_weekdays[s.day - 1]}' : '${s.day == 31 ? 'last day' : 'day ${s.day}'} of each month'}',
+                  style: Gt.body(13, color: Gc.text2)),
               const SizedBox(height: 2),
-              Text(due ? 'DUE NOW' : 'Next: ${_date(s.nextDate(now))}${s.paidMonth == Subscription.monthOf(now) ? ' · paid this month' : ''}',
+              Text(due ? 'DUE NOW' : 'Next: ${_date(s.nextDate(now))}${s.paidMonth == s.periodOf(now) ? ' · paid this ${s.weekly ? 'week' : 'month'}' : ''}',
                   style: due ? Gt.pixel(18, color: Gc.amber) : Gt.body(12, color: Gc.text3)),
               Text(shortAddress(s.address), style: Gt.mono(11, color: Gc.text3)),
             ]),
@@ -128,6 +132,7 @@ class _EditDialogState extends State<_EditDialog> {
   late final _address = TextEditingController(text: widget.existing?.address);
   late final _amount = TextEditingController(text: widget.existing?.amount.toPlain());
   late DateTime _first = widget.existing?.nextDate(DateTime.now()) ?? _today();
+  late bool _weekly = widget.existing?.weekly ?? false;
   static DateTime _today() {
     final n = DateTime.now();
     return DateTime(n.year, n.month, n.day);
@@ -152,7 +157,7 @@ class _EditDialogState extends State<_EditDialog> {
     final amount = CamoAmount.tryParse(_amount.text.trim()) ?? link?.amount;
     if (_name.text.trim().isEmpty) return setState(() => _error = 'Give it a name, e.g. "VPN".');
     if (!widget.wallet.isValidAddress(address)) return setState(() => _error = 'That is not a CAMO address for this network.');
-    if (amount == null || amount.isZero) return setState(() => _error = 'Enter the monthly amount in CAMO.');
+    if (amount == null || amount.isZero) return setState(() => _error = 'Enter the amount in CAMO.');
     final e = widget.existing;
     Navigator.pop(
         context,
@@ -161,9 +166,10 @@ class _EditDialogState extends State<_EditDialog> {
             name: _name.text.trim(),
             address: address,
             amount: amount,
-            day: _first.day,
-            // a first date after today: not due before it; a date this month that was already paid stays paid
-            paidMonth: e?.paidMonth,
+            day: _weekly ? _first.weekday : _first.day,
+            weekly: _weekly,
+            // a first date after today: not due before it; a period already paid stays paid (unless the repeat changed)
+            paidMonth: e?.weekly == _weekly ? e?.paidMonth : null,
             start: _first));
   }
 
@@ -193,6 +199,19 @@ class _EditDialogState extends State<_EditDialog> {
               key: const Key('sub-amount'), controller: _amount,
               keyboardType: const TextInputType.numberWithOptions(decimal: true))),
           field(
+            'Repeat',
+            SegmentedButton<bool>(
+              key: const Key('sub-repeat'),
+              segments: const [
+                ButtonSegment(value: false, label: Text('Every month')),
+                ButtonSegment(value: true, label: Text('Every week')),
+              ],
+              selected: {_weekly},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() => _weekly = v.first),
+            ),
+          ),
+          field(
             'First payment',
             InkWell(
               key: const Key('sub-date'),
@@ -209,9 +228,11 @@ class _EditDialogState extends State<_EditDialog> {
             ),
           ),
           Text(
-              _first.day > 28
-                  ? 'Then every month on the ${_ordinal(_first.day)} (the last day in shorter months).'
-                  : 'Then every month on the ${_ordinal(_first.day)}.',
+              _weekly
+                  ? 'Then every week on ${_weekdays[_first.weekday - 1]}.'
+                  : _first.day > 28
+                      ? 'Then every month on the ${_ordinal(_first.day)} (the last day in shorter months).'
+                      : 'Then every month on the ${_ordinal(_first.day)}.',
               style: Gt.body(12, color: Gc.text3)),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: Gt.body(13, color: Gc.danger))),
         ]),
