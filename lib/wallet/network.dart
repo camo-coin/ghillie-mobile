@@ -14,6 +14,19 @@ enum CamoNetwork {
   final int standardAddressLength;
 }
 
+/// The project's public read-only node for phones (AWS seed, `deploy-seed-node.sh --public-rpc-port 39749`, mainnet
+/// since Dec 14). Only a suggestion: the user can enter their own node. Remote nodes are never trusted (#11).
+const mainnetPhoneNode = '3.134.132.214:39749';
+
+CamoNetwork networkNamed(String? name) =>
+    CamoNetwork.values.firstWhere((n) => n.name == name, orElse: () => CamoNetwork.mainnet);
+
+/// The suggested node per network (stagenet/testnet have no public node now: the user enters one).
+String suggestedNode(CamoNetwork net) => net == CamoNetwork.mainnet ? mainnetPhoneNode : '';
+
+/// Wallet file per network, so a stagenet test build never opens a mainnet wallet or the other way round.
+String walletFileName(CamoNetwork net) => '${net.name}-wallet';
+
 const _base58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
 /// A quick, offline shape check for the address field while the user types. It is NOT the real
