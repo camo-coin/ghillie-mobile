@@ -61,7 +61,7 @@ def slow_line(rate, delay):
 
 
 def plain_cut(seen):
-    """A home network that resets every unencrypted connection and every TLS hello that names a bare
+    """A strict network that resets every unencrypted connection and every TLS hello that names a bare
     IP address as its server name, and here also the first good one."""
     def pump(a, b):
         try:

@@ -1,5 +1,5 @@
 diff --git a/contrib/epee/include/net/net_helper.h b/contrib/epee/include/net/net_helper.h
-index 49f3ecc..0914c10 100644
+index 49f3ecc..befaf04 100644
 --- a/contrib/epee/include/net/net_helper.h
 +++ b/contrib/epee/include/net/net_helper.h
 @@ -29,6 +29,12 @@
@@ -60,24 +60,23 @@ index 49f3ecc..0914c10 100644
 -						if (try_connect(addr, port, timeout) != CONNECT_SUCCESS)
 -							return false;
 +						// Ghillie: never go on without encryption. One failed handshake (a weak signal, or a network that cuts
-+						// it) would switch this client to plain HTTP for good, readable by anyone on the way and cut by some
-+						// home networks. Fail instead; the next try is encrypted again.
++						// it) would switch this client to plain HTTP for good, readable by anyone on the way. Fail instead;
++						// the next try is encrypted again.
 +						MERROR("SSL handshake failed, not connecting without SSL");
 +						return false;
  					}
  				}
  			}
 diff --git a/contrib/epee/src/net_ssl.cpp b/contrib/epee/src/net_ssl.cpp
-index dd970ee..40b43ec 100644
+index dd970ee..aa3254d 100644
 --- a/contrib/epee/src/net_ssl.cpp
 +++ b/contrib/epee/src/net_ssl.cpp
-@@ -505,7 +505,11 @@ void ssl_options_t::configure(
+@@ -505,7 +505,10 @@ void ssl_options_t::configure(
    {
      // in case server is doing "virtual" domains, set hostname
      SSL* const ssl_ctx = socket.native_handle();
 -    if (type == boost::asio::ssl::stream_base::client && !host.empty() && ssl_ctx)
-+    // Ghillie: a bare IP address is not a server name (RFC 6066, section 3). Browsers leave it out, and some home
-+    // networks cut a handshake that has one.
++    // Ghillie: a bare IP address is not a server name (RFC 6066, section 3); browsers leave it out too.
 +    boost::system::error_code not_an_ip;
 +    boost::asio::ip::make_address(host, not_an_ip);
 +    if (type == boost::asio::ssl::stream_base::client && !host.empty() && ssl_ctx && not_an_ip)
