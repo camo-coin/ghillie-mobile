@@ -3,7 +3,8 @@
 // WalletService backed by CAMO's real wallet library through native/camo_wallet_ffi (dart:ffi).
 // The library's own background thread keeps the wallet in sync; this class polls it every 2 seconds.
 // Building and broadcasting a transaction can take seconds (it fetches decoys from the node), so those two calls run
-// on a background isolate; the wallet library is thread-safe for this (desktop Ghillie does the same from a worker).
+// on a background isolate, one at a time. While one runs, nothing else changes the wallet, polling pauses, and locking
+// (dispose) lets it finish before the wallet closes, so the library never works on a wallet that is already freed.
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:ffi';
@@ -52,6 +53,26 @@ class _Lib {
   late final prepAmount = d.lookupFunction<Uint64 Function(_P), int Function(_P)>('camo_wallet_prepared_amount');
   late final commit = d.lookupFunction<_S Function(_P), _S Function(_P)>('camo_wallet_commit');
   late final discard = d.lookupFunction<Void Function(_P), void Function(_P)>('camo_wallet_discard');
+  late final _wipe = d.lookupFunction<Void Function(), void Function()>('camo_wipe_strings');
+
+  /// The 25 seed words; the library's copy is overwritten as soon as Dart has read it.
+  List<String> seedWords(_P w) {
+    final words = seed(w).toDartString().split(' ');
+    try {
+      _wipe();
+    } on ArgumentError {
+      // an older engine without camo_wipe_strings
+    }
+    return words;
+  }
+}
+
+/// A password or seed words for one library call: overwritten before the memory is given back.
+_S _secret(Arena a, String s) {
+  final p = s.toNativeUtf8(allocator: a);
+  final n = p.length;
+  a.onReleaseAll(() => p.cast<Uint8>().asTypedList(n + 1).fillRange(0, n, 0));
+  return p;
 }
 
 // Background-isolate halves of prepareSend/commitSend: plain values in and out (pointers as addresses).
@@ -78,9 +99,51 @@ const _untrusted = 0;
 
 class FfiWallet extends WalletService {
   final _Lib _l;
-  final _P _w;
+  final _P _ptr;
+  final String _path;
+  bool _disposed = false, _freed = false;
+  bool _off = false; // a background isolate is using the wallet
+  int _jobs = 0;
+  Future<void> _queue = Future.value();
+
+  /// Locked wallets still finishing a payment, by wallet file; opening the same file waits for them.
+  static final Map<String, Completer<void>> _closing = {};
+  static Future<void> _closed(String path) => _closing[path]?.future ?? Future.value();
+
+  _P get _w => _disposed ? throw StateError('The wallet was locked.') : _ptr;
+
+  /// Runs jobs that change the wallet one after another; the wallet closes only when none is left.
+  Future<T> _exclusive<T>(Future<T> Function() job) async {
+    final before = _queue, done = Completer<void>();
+    _queue = done.future;
+    _jobs++;
+    try {
+      await before;
+      return await job();
+    } finally {
+      done.complete();
+      if (--_jobs == 0 && _disposed) _close();
+    }
+  }
+
+  Future<T> _offMain<T>(Future<T> Function() run) async {
+    _off = true;
+    try {
+      return await run();
+    } finally {
+      _off = false;
+    }
+  }
+
+  void _close() {
+    if (_freed) return; // a late call on a locked wallet must not close it twice
+    _freed = true;
+    _l.close(_ptr, 1);
+    _closing.remove(_path)?.complete();
+  }
+
   @override
-  Future<List<String>> seedWords() async => _l.seed(_w).toDartString().split(' ');
+  Future<List<String>> seedWords() async => _l.seedWords(_w);
 
   @override
   final CamoNetwork network;
@@ -94,7 +157,7 @@ class FfiWallet extends WalletService {
   List<TxRecord> _txs = const [];
   int _lastHeight = -1;
 
-  FfiWallet._(this._l, this._w, this.network, this.walletName, this.nodeAddress)
+  FfiWallet._(this._l, this._ptr, this._path, this.network, this.walletName, this.nodeAddress)
       : _sync = SyncState(connected: false, walletHeight: 0, chainHeight: 0, nodeLabel: nodeAddress);
 
   /// Opens the wallet at [path], or creates it if there is none (empty password: development and tests only).
@@ -116,13 +179,14 @@ class FfiWallet extends WalletService {
       throw StateError(e);
     }
     l.startRefresh(w);
-    final fw = FfiWallet._(l, w, network, path.split('/').last, node);
+    final fw = FfiWallet._(l, w, path, network, path.split('/').last, node);
     fw._poll();
     fw._timer = Timer.periodic(const Duration(seconds: 2), (_) => fw._poll());
     return fw;
   }
 
   void _poll() {
+    if (_disposed || _off) return;
     final h = _l.height(_w), dh = _l.daemonHeight(_w);
     _sync = SyncState(connected: _l.connected(_w) == 1, walletHeight: h, chainHeight: dh, nodeLabel: nodeAddress);
     _bal = _amt(_l.balance(_w));
@@ -155,6 +219,7 @@ class FfiWallet extends WalletService {
   bool get isDemo => false;
   @override
   int? get libraryRestoreHeight {
+    if (_disposed) return null;
     try {
       return _l.restoreHeight(_w);
     } on ArgumentError {
@@ -171,24 +236,24 @@ class FfiWallet extends WalletService {
   List<TxRecord> get transactions => _txs;
   @override
   List<ReceiveAddress> get receiveAddresses => [
-        for (var i = 0; i < _l.numSub(_w); i++)
+        for (var i = 0; !_disposed && i < _l.numSub(_w); i++)
           ReceiveAddress(i, _l.address(_w, i).toDartString(), i == 0 ? 'Primary address' : _l.subLabel(_w, i).toDartString()),
       ];
 
   @override
-  Future<ReceiveAddress> newReceiveAddress(String label) async {
-    using((a) => _l.addSub(_w, label.toNativeUtf8(allocator: a)));
-    _l.store(_w);
-    notifyListeners();
-    return receiveAddresses.last;
-  }
+  Future<ReceiveAddress> newReceiveAddress(String label) => _exclusive(() async {
+        using((a) => _l.addSub(_w, label.toNativeUtf8(allocator: a)));
+        _l.store(_w);
+        notifyListeners();
+        return receiveAddresses.last;
+      });
 
   @override
-  Future<void> renameReceiveAddress(int index, String label) async {
-    using((a) => _l.setSubLabel(_w, index, label.toNativeUtf8(allocator: a)));
-    _l.store(_w);
-    notifyListeners();
-  }
+  Future<void> renameReceiveAddress(int index, String label) => _exclusive(() async {
+        using((a) => _l.setSubLabel(_w, index, label.toNativeUtf8(allocator: a)));
+        _l.store(_w);
+        notifyListeners();
+      });
 
   @override
   bool isValidAddress(String address) => using((a) => _l.valid(address.toNativeUtf8(allocator: a), _netCode(network)) == 1);
@@ -197,20 +262,23 @@ class FfiWallet extends WalletService {
   bool get canChangeNode => true;
 
   @override
-  Future<void> changeNode(String node) async {
-    final ok = using((a) => _l.connect(_w, node.toNativeUtf8(allocator: a), _untrusted));
-    if (ok != 1) throw StateError(_l.error(_w).toDartString());
-    nodeAddress = node;
-    onNodeChanged?.call(node);
-    _poll();
-  }
+  Future<void> changeNode(String node) => _exclusive(() async {
+        final ok = using((a) => _l.connect(_w, node.toNativeUtf8(allocator: a), _untrusted));
+        if (ok != 1) throw StateError(_l.error(_w).toDartString());
+        nodeAddress = node;
+        onNodeChanged?.call(node);
+        _poll();
+      });
 
   String? _preparedKey; // which draft the library's pending transaction was built for
 
   static String _key(String address, CamoAmount amount, bool sweepAll, Priority p) => '$address|${amount.atomic}|$sweepAll|${p.name}';
 
   @override
-  Future<SendDraft> prepareSend({required String address, required CamoAmount amount, required bool sweepAll, required Priority priority}) async {
+  Future<SendDraft> prepareSend({required String address, required CamoAmount amount, required bool sweepAll, required Priority priority}) =>
+      _exclusive(() => _prepare(address: address, amount: amount, sweepAll: sweepAll, priority: priority));
+
+  Future<SendDraft> _prepare({required String address, required CamoAmount amount, required bool sweepAll, required Priority priority}) async {
     if (!isValidAddress(address)) {
       // estimate only: a fee guess for the form before an address is entered
       return SendDraft(address: address, amount: amount, sweepAll: sweepAll, priority: priority, fee: CamoAmount.tryParse('0.0013')!);
@@ -218,7 +286,8 @@ class FfiWallet extends WalletService {
     final pr = switch (priority) { Priority.low => 1, Priority.normal => 2, Priority.fast => 3 };
     final (lib, w, amt, sweep) = (_l.path, _w.address, amount.atomic.toUnsigned(64).toInt(), sweepAll ? 1 : 0);
     _preparedKey = null;
-    final err = await Isolate.run(() => _prepareOff(lib, w, address, amt, sweep, pr));
+    final err = await _offMain(() => Isolate.run(() => _prepareOff(lib, w, address, amt, sweep, pr)));
+    if (_disposed) throw StateError('The wallet was locked. Nothing was sent.');
     if (err != null) throw StateError(err);
     final draft = SendDraft(address: address, amount: _amt(_l.prepAmount(_w)), sweepAll: sweepAll, priority: priority, fee: _amt(_l.prepFee(_w)));
     // keyed on the draft as shown for review (for "Send max" that is the swept amount, not the 0 typed in)
@@ -227,18 +296,20 @@ class FfiWallet extends WalletService {
   }
 
   @override
-  Future<String> commitSend(SendDraft draft) async {
+  Future<String> commitSend(SendDraft draft) => _exclusive(() => _commit(draft));
+
+  Future<String> _commit(SendDraft draft) async {
     // broadcast exactly the transaction that was reviewed; rebuild only if the library's pending transaction is for
     // another draft, and never send more than was reviewed: a rebuilt "Send max" sweeps the balance as it is now
     if (_preparedKey != _key(draft.address, draft.amount, draft.sweepAll, draft.priority)) {
-      final again = await prepareSend(address: draft.address, amount: draft.amount, sweepAll: draft.sweepAll, priority: draft.priority);
+      final again = await _prepare(address: draft.address, amount: draft.amount, sweepAll: draft.sweepAll, priority: draft.priority);
       if (again.amount.atomic != draft.amount.atomic || again.fee.atomic > draft.fee.atomic) {
         _preparedKey = null;
         throw StateError('The payment changed since you reviewed it (your balance or the fee moved). Nothing was sent. Please review it again.');
       }
     }
     final (lib, w) = (_l.path, _w.address);
-    final (txid, err) = await Isolate.run(() => _commitOff(lib, w));
+    final (txid, err) = await _offMain(() => Isolate.run(() => _commitOff(lib, w)));
     _preparedKey = null;
     if (txid == null) throw StateError(err ?? 'send failed');
     _lastHeight = -1;
@@ -248,8 +319,11 @@ class FfiWallet extends WalletService {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     _timer?.cancel();
-    _l.close(_w, 1);
+    _closing[_path] = Completer<void>();
+    if (_jobs == 0) _close(); // else the last running job closes it
     super.dispose();
   }
 }
@@ -292,24 +366,27 @@ class FfiVault extends WalletVault {
 
   @override
   Future<(WalletService, List<String>)> create(String password) async {
-    final w = using((a) => _l.create(path.toNativeUtf8(allocator: a), password.toNativeUtf8(allocator: a),
+    await FfiWallet._closed(path);
+    final w = using((a) => _l.create(path.toNativeUtf8(allocator: a), _secret(a, password),
         'English'.toNativeUtf8(allocator: a), _netCode(network)));
     if (w == nullptr) throw StateError(_l.lastError().toDartString());
-    final words = _l.seed(w).toDartString().split(' ');
+    final words = _l.seedWords(w);
     return (_wire(FfiWallet._start(_l, w, path, network, node)) as WalletService, words);
   }
 
   @override
   Future<WalletService> restore(List<String> words, String password, int restoreHeight) async {
-    final w = using((a) => _l.restoreSeed(path.toNativeUtf8(allocator: a), password.toNativeUtf8(allocator: a),
-        words.join(' ').toNativeUtf8(allocator: a), _netCode(network), restoreHeight));
+    await FfiWallet._closed(path);
+    final w = using((a) => _l.restoreSeed(path.toNativeUtf8(allocator: a), _secret(a, password),
+        _secret(a, words.join(' ')), _netCode(network), restoreHeight));
     if (w == nullptr) throw StateError(_l.lastError().toDartString());
     return _wire(FfiWallet._start(_l, w, path, network, node));
   }
 
   @override
   Future<WalletService> open(String password) async {
-    final w = using((a) => _l.open(path.toNativeUtf8(allocator: a), password.toNativeUtf8(allocator: a), _netCode(network)));
+    await FfiWallet._closed(path); // locked during a payment: it finishes and saves first
+    final w = using((a) => _l.open(path.toNativeUtf8(allocator: a), _secret(a, password), _netCode(network)));
     if (w == nullptr) {
       final e = _l.lastError().toDartString();
       if (e.toLowerCase().contains('password')) throw const WrongPassword();

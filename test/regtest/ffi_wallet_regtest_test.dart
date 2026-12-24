@@ -72,6 +72,32 @@ void main() {
       expect(b.receiveAddresses.last.label, 'From Alice');
       stdout.writeln('B balance ${b.balance.toPlain()}');
     }
+    if (stage == 'lock') {
+      // auto-lock in the middle of a payment: the wallet closes only after the library is done, and unlock waits
+      final to = File('$dir/b.addr').readAsStringSync(), v = FfiVault(libPath: lib, path: '$dir/a', network: CamoNetwork.mainnet, node: node);
+      final one = CamoAmount.tryParse('1')!;
+      WalletService w = a;
+      for (var i = 0; i < 5; i++) {
+        final p = w.prepareSend(address: to, amount: one, sweepAll: false, priority: Priority.normal);
+        final refused = expectLater(p, throwsStateError);
+        await Future.delayed(Duration(milliseconds: 5 + 10 * i));
+        w.dispose();
+        w = await v.open('');
+        await refused;
+        await until(() => w.sync.connected && w.sync.walletHeight >= w.sync.chainHeight && w.unlockedBalance > one, 'sync after unlock');
+      }
+      final draft = await w.prepareSend(address: to, amount: one, sweepAll: false, priority: Priority.normal);
+      final sent = w.commitSend(draft);
+      await Future.delayed(const Duration(milliseconds: 5));
+      w.dispose();
+      expect((await sent).length, 64);
+      final again = await v.open('');
+      expect(again.receiveAddresses, isNotEmpty);
+      again.dispose();
+      b.dispose();
+      stdout.writeln('lock during a payment ok');
+      return;
+    }
     a.dispose();
     b.dispose();
   }, skip: skip, timeout: const Timeout(Duration(minutes: 5)));
