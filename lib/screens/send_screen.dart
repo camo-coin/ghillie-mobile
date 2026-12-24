@@ -1,4 +1,5 @@
 // Copyright (c) 2026, The CAMO Project. BSD-3-Clause, see LICENSE.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'dart:io' show Platform;
 import 'package:flutter/services.dart';
@@ -29,6 +30,8 @@ class _SendScreenState extends State<SendScreen> {
   Priority _priority = Priority.normal;
   bool _sweepAll = false;
   bool _busy = false;
+  bool _sending = false; // confirmed: the payment is going out
+  bool _slow = false; // no answer from the node for a while
   String? _feeText;
 
   @override
@@ -66,9 +69,11 @@ class _SendScreenState extends State<SendScreen> {
   }
 
   Future<void> _estimate() async {
-    final d = await widget.wallet.prepareSend(
-        address: _address, amount: CamoAmount.tryParse(_amount.text) ?? CamoAmount.zero, sweepAll: _sweepAll, priority: _priority);
-    if (mounted) setState(() => _feeText = '~${d.fee.toPlain()}');
+    try {
+      final d = await widget.wallet.prepareSend(
+          address: _address, amount: CamoAmount.tryParse(_amount.text) ?? CamoAmount.zero, sweepAll: _sweepAll, priority: _priority);
+      if (mounted) setState(() => _feeText = '~${d.fee.toPlain()}');
+    } catch (_) {} // only a guess for the form: the review shows the real fee or the real error
   }
 
   String? get _addressError => switch (addressHint(_address, widget.wallet.network)) {
@@ -92,11 +97,16 @@ class _SendScreenState extends State<SendScreen> {
   Future<void> _review() async {
     setState(() => _busy = true);
     final w = widget.wallet, onSent = widget.onSent;
+    var slow = _watch();
     try {
       final draft = await w.prepareSend(address: _address, amount: CamoAmount.tryParse(_amount.text) ?? CamoAmount.zero, sweepAll: _sweepAll, priority: _priority);
+      slow.cancel();
       if (!mounted) return;
+      setState(() => _slow = false);
       final ok = await showDialog<bool>(context: context, builder: (c) => _ConfirmDialog(draft));
       if (ok != true || !mounted) return;
+      setState(() => _sending = true);
+      slow = _watch();
       final txid = await w.commitSend(draft);
       try {
         await onSent?.call();
@@ -107,11 +117,25 @@ class _SendScreenState extends State<SendScreen> {
     } on UnsupportedError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Not supported')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not send: $e')));
+      if (mounted) await _failed(e is StateError ? e.message : '$e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      slow.cancel();
+      if (mounted) setState(() => _busy = _sending = _slow = false);
     }
   }
+
+  Timer _watch() => Timer(const Duration(seconds: 5), () {
+        if (mounted) setState(() => _slow = true);
+      });
+
+  /// Stays until it is read: whether the payment went out matters too much for a message that disappears.
+  Future<void> _failed(String why) => showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+            title: Text(_sending ? 'PAYMENT NOT CONFIRMED' : 'NOTHING WAS SENT', style: Gt.pixel(24)),
+            content: Text(why, style: Gt.body(14)),
+            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          ));
 
   @override
   Widget build(BuildContext context) {
@@ -266,11 +290,25 @@ class _SendScreenState extends State<SendScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: FilledButton(onPressed: _ready ? _review : null, child: Text('REVIEW SEND', style: Gt.pixel(24, color: _ready ? Gc.bg : Gc.text3))),
-            ),
+            child: Column(children: [
+              if (_slow)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                      _sending
+                          ? 'Slow connection. Still sending; keep Ghillie open and don\'t pay again.'
+                          : 'Slow connection. Still preparing your payment; nothing is sent yet.',
+                      textAlign: TextAlign.center,
+                      style: Gt.body(13, color: Gc.amber)),
+                ),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: FilledButton(
+                    onPressed: _ready ? _review : null,
+                    child: Text(_sending ? 'SENDING…' : (_busy ? 'PREPARING…' : 'REVIEW SEND'), style: Gt.pixel(24, color: _ready ? Gc.bg : Gc.text3))),
+              ),
+            ]),
           ),
         ]),
       ),

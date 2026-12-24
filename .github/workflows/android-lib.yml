@@ -4,7 +4,7 @@ name: android wallet library
 on:
   workflow_dispatch:
   push:
-    paths: ['native/camo_wallet_ffi.*', '.github/workflows/android-lib.yml']
+    paths: ['native/camo_wallet_ffi.*', 'native/camo-dead-connection.patch', '.github/workflows/android-lib.yml']
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -24,7 +24,9 @@ jobs:
       - run: git config --global --add safe.directory '*'
       - uses: actions/checkout@v5
       - name: get camo
-        run: git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/camo-coin/camo.git camo
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/camo-coin/camo.git camo
+          git -C camo apply "$PWD/native/camo-dead-connection.patch" # ends a connection the phone network dropped
       - name: restore depends cache
         uses: actions/cache@v5
         with:
