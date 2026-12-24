@@ -82,8 +82,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         Flexible(
                           child: Text.rich(
                             TextSpan(style: Gt.body(12, color: Gc.text2), children: [
-                              TextSpan(text: s.synced ? 'Synced · ${s.nodeLabel} · block ' : 'Syncing · ${(s.progress * 100).floor()}% · block '),
-                              TextSpan(text: groupInt(s.chainHeight), style: Gt.mono(12, color: Gc.text2)),
+                              if (!s.connected || s.chainHeight == 0)
+                                TextSpan(text: 'No answer yet from ${s.nodeLabel}')
+                              else ...[
+                                TextSpan(text: s.synced ? 'Synced · ${s.nodeLabel} · block ' : 'Syncing · ${(s.progress * 100).floor()}% · block '),
+                                TextSpan(text: groupInt(s.chainHeight), style: Gt.mono(12, color: Gc.text2)),
+                              ],
                             ]),
                             overflow: TextOverflow.ellipsis,
                           ),

@@ -12,6 +12,7 @@ using namespace Monero;
 struct camo_wallet {
   Wallet *w = nullptr;
   PendingTransaction *pending = nullptr;
+  bool brand_new = false; // created just now and not connected yet: no payment can exist
   std::mutex op; // held while a payment is built, broadcast or dropped, and while the wallet closes
 };
 
@@ -69,7 +70,9 @@ int camo_address_valid(const char *address, int network) { return Wallet::addres
 const char *camo_last_error(void) { return g_last_error.c_str(); }
 
 camo_wallet *camo_wallet_create(const char *path, const char *password, const char *language, int network) {
-  return wrap(mgr()->createWallet(str(path), str(password), language ? language : "English", net(network)));
+  camo_wallet *cw = wrap(mgr()->createWallet(str(path), str(password), language ? language : "English", net(network)));
+  if (cw) cw->brand_new = true;
+  return cw;
 }
 
 camo_wallet *camo_wallet_restore_seed(const char *path, const char *password, const char *seed25, int network,
@@ -125,7 +128,13 @@ static bool is_loopback(const char *daemon) {
 }
 
 int camo_wallet_connect(camo_wallet *cw, const char *daemon, int trusted) {
+  // init() moves the start of the scan to the node's latest block for any wallet that has not saved a scan yet. That is
+  // right only for a wallet made this moment. One that was opened again (the app was killed before its first save, or it
+  // was restored from its words) may already have been paid, so it keeps the start stored in its keys file.
+  const uint64_t from = cw->w->getRefreshFromBlockHeight();
   if (!cw->w->init(str(daemon))) return 0;
+  if (!cw->brand_new) cw->w->setRefreshFromBlockHeight(from);
+  cw->brand_new = false;
   // A remote node is never trusted, whatever the caller asks: the library then picks the decoys itself and checks
   // what the node sends, so the node can't learn or choose the real spend. Only a node on this device may be trusted.
   cw->w->setTrustedDaemon(trusted != 0 && is_loopback(daemon));

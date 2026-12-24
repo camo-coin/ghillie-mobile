@@ -22,8 +22,8 @@ void main() {
 
   test('FfiWallet sends 5 CAMO on regtest', () async {
     final stage = env['CAMO_STAGE']!;
-    final a = FfiWallet.openOrCreate(libPath: lib!, path: '$dir/a', network: CamoNetwork.mainnet, node: node!);
-    final b = FfiWallet.openOrCreate(libPath: lib, path: '$dir/b', network: CamoNetwork.mainnet, node: node);
+    final a = await FfiWallet.openOrCreate(libPath: lib!, path: '$dir/a', network: CamoNetwork.mainnet, node: node!);
+    final b = await FfiWallet.openOrCreate(libPath: lib, path: '$dir/b', network: CamoNetwork.mainnet, node: node);
     await until(() => a.sync.connected && a.sync.chainHeight > 0 && a.sync.walletHeight >= a.sync.chainHeight, 'sync');
     await until(() => b.sync.connected && b.sync.chainHeight > 0 && b.sync.walletHeight >= b.sync.chainHeight, 'sync B');
     if (stage == 'sync') {
@@ -95,10 +95,14 @@ void main() {
       expect(again.receiveAddresses, isNotEmpty);
       again.dispose();
       b.dispose();
+      await FfiWallet.closed('$dir/a');
+      await FfiWallet.closed('$dir/b');
       stdout.writeln('lock during a payment ok');
       return;
     }
     a.dispose();
     b.dispose();
+    await FfiWallet.closed('$dir/a'); // saving runs in the background
+    await FfiWallet.closed('$dir/b');
   }, skip: skip, timeout: const Timeout(Duration(minutes: 5)));
 }

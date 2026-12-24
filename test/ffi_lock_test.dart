@@ -2,6 +2,7 @@
 //
 // Locking the app while a payment is being built or sent (reported by DeletedLeo, Dec 2026): the wallet must stay open
 // until the background call is done, and only then close. Runs FfiWallet on test/fake_engine.c (needs a C compiler).
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,7 @@ void main() {
     final again = await vault().open('pw'); // the fake refuses to open a wallet file still in use
     await p;
     again.dispose();
+    await tick();
     expect(fake('is_open'), 0);
     expect(fake('commits'), 0);
     expect(fake('bad'), 0);
@@ -93,6 +95,31 @@ void main() {
     await expectLater(w.seedWords(), throwsStateError);
     await expectLater(prepare(w), throwsStateError);
     await expectLater(w.newReceiveAddress('x'), throwsStateError);
+    expect(fake('bad'), 0);
+  }, skip: skip);
+
+  test('a slow node never freezes the screen: opening, polling, a new node, locking and unlocking', () async {
+    fake('slow'); // every answer takes 1.5 s
+    var longest = Duration.zero;
+    final sw = Stopwatch()..start();
+    final t = Timer.periodic(const Duration(milliseconds: 10), (_) {
+      if (sw.elapsed > longest) longest = sw.elapsed;
+      sw.reset();
+    });
+    final w = await vault().open('pw');
+    expect(w.sync.connected, isFalse); // open at once, still connecting
+    await Future.delayed(const Duration(seconds: 4));
+    expect(w.sync.synced, isTrue);
+    await w.changeNode('m:1');
+    await prepare(w);
+    w.dispose();
+    final again = await vault().open('pw'); // waits for the slow close
+    again.dispose();
+    fake('fast');
+    await Future.delayed(const Duration(seconds: 4));
+    t.cancel();
+    expect(longest, lessThan(const Duration(milliseconds: 700)), reason: 'the screen stood still for $longest');
+    expect(fake('is_open'), 0);
     expect(fake('bad'), 0);
   }, skip: skip);
 }
