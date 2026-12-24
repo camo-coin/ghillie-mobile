@@ -22,9 +22,11 @@ class SubscriptionsScreen extends StatelessWidget {
   const SubscriptionsScreen({super.key, required this.wallet, required this.book, this.now = DateTime.now});
 
   Future<void> _pay(BuildContext context, Subscription s) async {
-    final txid = await Navigator.of(context).push<String>(MaterialPageRoute(
-        builder: (_) => SendScreen(wallet: wallet, prefill: PaymentUri(s.address, amount: s.amount, description: s.name))));
-    if (txid != null) await book.markPaid(s.id, now());
+    await Navigator.of(context).push<String>(MaterialPageRoute(
+        builder: (_) => SendScreen(
+            wallet: wallet,
+            prefill: PaymentUri(s.address, amount: s.amount, description: s.name),
+            onSent: () => book.markPaid(s.id, now()))));
   }
 
   Future<void> _edit(BuildContext context, [Subscription? s]) async {

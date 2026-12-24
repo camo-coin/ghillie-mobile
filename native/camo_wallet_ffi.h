@@ -6,7 +6,8 @@
 // that library, unchanged. Amounts are atomic units (1 CAMO = 10^12) as uint64.
 //
 // Strings returned by camo_* functions are owned by the bridge and stay valid until the next
-// call on the same wallet; copy them on the Dart side. Functions returning int: 1 = ok, 0 = error,
+// call on the same thread; copy them on the Dart side at once. camo_wipe_strings() clears that copy (seed words).
+// Threads: prepare, commit, discard and close of one wallet wait for each other. No call may start after close. Functions returning int: 1 = ok, 0 = error,
 // then camo_wallet_error() explains.
 #ifndef CAMO_WALLET_FFI_H
 #define CAMO_WALLET_FFI_H
@@ -32,6 +33,7 @@ camo_wallet *camo_wallet_restore_seed(const char *path, const char *password, co
                                       int network, uint64_t restore_height);
 camo_wallet *camo_wallet_open(const char *path, const char *password, int network);
 const char *camo_last_error(void);
+void camo_wipe_strings(void); /* overwrite the last string returned on this thread */
 int camo_wallet_close(camo_wallet *w, int store);
 
 const char *camo_wallet_error(camo_wallet *w);

@@ -13,6 +13,7 @@ run create; A=$(cat "$W/a.addr")
 mine 10 "$A"; run sync   # a chain 1 block tall makes the library treat each open as new; real chains never are
 mine 80 "$A"; run send
 mine 2 "$A"; run check
+run lock
 # the phone port is restricted: admin calls refused
 R=$(curl -s http://127.0.0.1:19749/json_rpc -d '{"jsonrpc":"2.0","id":0,"method":"generateblocks","params":{"amount_of_blocks":1,"wallet_address":"'"$A"'"}}')
 grep -q '"error"' <<<"$R" || { echo "FAIL: restricted port allowed generateblocks: $R"; exit 1; }
