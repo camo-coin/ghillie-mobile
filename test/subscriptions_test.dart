@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghillie/main.dart';
+import 'package:ghillie/screens/send_screen.dart';
 import 'package:ghillie/screens/subscriptions_screen.dart';
 import 'package:ghillie/wallet/amount.dart';
 import 'package:ghillie/wallet/demo_wallet.dart';
+import 'package:ghillie/wallet/payment_uri.dart';
 import 'package:ghillie/wallet/reminders.dart';
 import 'package:ghillie/wallet/subscriptions.dart';
 import 'package:ghillie/wallet/wallet_service.dart';
@@ -268,5 +270,30 @@ void main() {
     wallet.sent.complete('txid');
     await t.pump();
     expect(book.items.single.paidMonth, '2027-01');
+  });
+
+  testWidgets('a slow or lost connection: the screen says what is going on and the error stays until it is read', (t) async {
+    t.view.physicalSize = const Size(600, 1000) * 3;
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final wallet = _SlowWallet();
+    await t.pumpWidget(MaterialApp(home: SendScreen(wallet: wallet, prefill: PaymentUri(miner, amount: CamoAmount.tryParse('1')))));
+    await t.pumpAndSettle();
+    await t.tap(find.text('REVIEW SEND'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Send'));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('SENDING…'), findsOneWidget);
+    expect(find.textContaining('Slow connection'), findsNothing);
+    await t.pump(const Duration(seconds: 5));
+    expect(find.textContaining('don\'t pay again'), findsOneWidget);
+    wallet.sent.completeError(StateError('No answer from the node'));
+    await t.pump();
+    await t.pump(const Duration(seconds: 30));
+    expect(find.text('PAYMENT NOT CONFIRMED'), findsOneWidget);
+    expect(find.text('No answer from the node'), findsOneWidget);
+    await t.tap(find.text('OK'));
+    await t.pumpAndSettle();
+    expect(find.text('REVIEW SEND'), findsOneWidget);
   });
 }

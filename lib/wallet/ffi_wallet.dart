@@ -80,7 +80,11 @@ _S _secret(Arena a, String s) {
 String? _prepareOff(String? lib, int w, String address, int amount, int sweep, int priority) {
   final l = _Lib(lib);
   final ok = using((a) => l.prepare(Pointer.fromAddress(w), address.toNativeUtf8(allocator: a), amount, sweep, priority));
-  return ok == 1 ? null : l.lastError().toDartString();
+  if (ok == 1) return null;
+  final e = l.lastError().toDartString();
+  return e.contains('no connection to daemon')
+      ? 'No answer from the node, so nothing was sent. Check your connection and try again.'
+      : e;
 }
 
 (String?, String?) _commitOff(String? lib, int w) {
@@ -323,6 +327,7 @@ class FfiWallet extends WalletService {
   }
 
   String? _preparedKey; // which draft the library's pending transaction was built for
+  (SendDraft, DateTime)? _prepared; // that draft, and when it was built
 
   static String _key(String address, CamoAmount amount, bool sweepAll, Priority p) => '$address|${amount.atomic}|$sweepAll|${p.name}';
 
@@ -335,6 +340,11 @@ class FfiWallet extends WalletService {
       // estimate only: a fee guess for the form before an address is entered
       return SendDraft(address: address, amount: amount, sweepAll: sweepAll, priority: priority, fee: CamoAmount.tryParse('0.0013')!);
     }
+    // the form just built this very payment for its fee: don't make a slow connection do it all again
+    if (_prepared case (final d, final at)
+        when !sweepAll && _preparedKey == _key(address, amount, false, priority) && DateTime.now().difference(at) < const Duration(minutes: 1)) {
+      return d;
+    }
     final pr = switch (priority) { Priority.low => 1, Priority.normal => 2, Priority.fast => 3 };
     final (lib, w, amt, sweep) = (_l.path, _w.address, amount.atomic.toUnsigned(64).toInt(), sweepAll ? 1 : 0);
     _preparedKey = null;
@@ -344,6 +354,7 @@ class FfiWallet extends WalletService {
     final draft = SendDraft(address: address, amount: _amt(_l.prepAmount(_w)), sweepAll: sweepAll, priority: priority, fee: _amt(_l.prepFee(_w)));
     // keyed on the draft as shown for review (for "Send max" that is the swept amount, not the 0 typed in)
     _preparedKey = _key(address, draft.amount, sweepAll, priority);
+    _prepared = (draft, DateTime.now());
     return draft;
   }
 

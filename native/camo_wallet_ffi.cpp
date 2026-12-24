@@ -61,6 +61,10 @@ static void drop_pending(camo_wallet *cw) {
   cw->pending = nullptr;
 }
 
+// The library's error for a call that got no answer from the node.
+static bool no_answer(const std::string &error) { return error.find("no connection to daemon") != std::string::npos; }
+static bool reconnected(camo_wallet *cw) { return cw->w->connected() == Wallet::ConnectionStatus_Connected; }
+
 extern "C" {
 
 const char *camo_version(void) { return "camo-wallet-ffi 1"; } // bridge version; the library version comes from the camo build
@@ -182,7 +186,15 @@ int camo_wallet_prepare(camo_wallet *cw, const char *address, uint64_t amount, i
                   : priority == 1 ? PendingTransaction::Priority_Low
                                   : PendingTransaction::Priority_Default;
   // mixin 0 = the library's default ring size (16, enforced by consensus)
-  cw->pending = cw->w->createTransaction(str(address), "", sweep_all ? optional<uint64_t>() : optional<uint64_t>(amount), 0, prio);
+  const auto build = [&] {
+    cw->pending = cw->w->createTransaction(str(address), "", sweep_all ? optional<uint64_t>() : optional<uint64_t>(amount), 0, prio);
+  };
+  build();
+  // The connection had died: reconnect and try once more. Nothing is sent here, so this is always safe.
+  if (cw->pending && cw->pending->status() != PendingTransaction::Status_Ok && no_answer(cw->pending->errorString()) && reconnected(cw)) {
+    drop_pending(cw);
+    build();
+  }
   if (!cw->pending || cw->pending->status() != PendingTransaction::Status_Ok) {
     g_last_error = cw->pending ? cw->pending->errorString() : cw->w->errorString();
     drop_pending(cw);
@@ -201,8 +213,21 @@ const char *camo_wallet_commit(camo_wallet *cw) {
   }
   std::string ids; // read before commit: the library empties the pending list as it broadcasts
   for (const auto &id : cw->pending->txid()) ids += (ids.empty() ? "" : ",") + id;
-  if (!cw->pending->commit()) {
-    g_last_error = cw->pending->errorString();
+  bool sent = cw->pending->commit();
+  bool unsure = false; // the payment left this device, but no answer came back
+  if (!sent && no_answer(cw->pending->errorString())) {
+    unsure = true;
+    // Offer the very same signed transaction again: a node that already has it says OK, and the network can never
+    // accept it twice. The library keeps its old error status, so success = no transaction left to send.
+    if (reconnected(cw)) {
+      cw->pending->commit();
+      sent = cw->pending->txCount() == 0;
+    }
+  }
+  if (!sent) {
+    g_last_error = unsure ? "No answer from the node, so this payment may have gone out or not. Wait until the wallet is "
+                            "synced again and check your balance and activity before you send it again."
+                          : cw->pending->errorString();
     return nullptr;
   }
   drop_pending(cw);

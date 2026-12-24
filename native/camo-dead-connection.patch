@@ -1,0 +1,53 @@
+diff --git a/contrib/epee/include/net/net_helper.h b/contrib/epee/include/net/net_helper.h
+index 49f3ecc..d9f9e36 100644
+--- a/contrib/epee/include/net/net_helper.h
++++ b/contrib/epee/include/net/net_helper.h
+@@ -29,6 +29,12 @@
+ 
+ #pragma once
+ 
++#if defined(__linux__) || defined(__APPLE__)
++#include <netinet/in.h>
++#include <netinet/tcp.h>
++#include <sys/socket.h>
++#endif
++
+ //#include <Winsock2.h>
+ //#include <Ws2tcpip.h>
+ #include <atomic>
+@@ -107,6 +113,27 @@ namespace net_utils
+ 					}
+ 				};
+ 
++				// A phone's network can drop a connection without telling either side. Ask the system to end a connection
++				// whose peer has answered nothing for about 20 seconds, instead of waiting out the whole call timeout.
++				// A slow connection that still answers is not affected.
++				static void drop_dead_peer(boost::asio::ip::tcp::socket& socket)
++				{
++#if defined(__linux__) || defined(__APPLE__)
++					const int fd = socket.native_handle();
++					const auto set = [fd](int level, int name, int value) { ::setsockopt(fd, level, name, &value, sizeof(value)); };
++					set(SOL_SOCKET, SO_KEEPALIVE, 1);
++					set(IPPROTO_TCP, TCP_KEEPINTVL, 5);
++					set(IPPROTO_TCP, TCP_KEEPCNT, 2);
++	#if defined(__APPLE__)
++					set(IPPROTO_TCP, TCP_KEEPALIVE, 10);
++					set(IPPROTO_TCP, TCP_RXT_CONNDROPTIME, 20);
++	#else
++					set(IPPROTO_TCP, TCP_KEEPIDLE, 10);
++					set(IPPROTO_TCP, TCP_USER_TIMEOUT, 20000);
++	#endif
++#endif
++				}
++
+ 	public:
+ 		inline
+ 			blocked_mode_client() :
+@@ -217,6 +244,7 @@ namespace net_utils
+ 				}
+ 
+ 				m_ssl_socket->next_layer() = connection.get();
++				drop_dead_peer(m_ssl_socket->next_layer());
+ 				m_deadline.cancel();
+ 				if (shutdown_requested())
+ 				{
