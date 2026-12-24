@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """A phone's network can drop a connection without a word. The wallet must notice, reconnect and never pay twice.
 Runs on a private regtest chain in its own network namespace (needs root, Linux and iptables):
-  python3 native/test/test_dead_connection.py <libcamo_wallet.so> <dir with camod> [review|send|slow ...]"""
-import ctypes as C, json, os, random, socket, subprocess, sys, tempfile, threading, time, urllib.request
+  python3 native/test/test_dead_connection.py <libcamo_wallet.so> <dir with camod> [review|send|slow|plain ...]"""
+import ctypes as C, json, os, socket, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 LIB, CAMOD = os.path.abspath(sys.argv[1]), os.path.join(sys.argv[2], 'camod')
-RPC, NODE, SLOW = 28641, 28649, 28749
+RPC, NODE, SLOW, CUT = 28641, 28649, 28749, 28750
 CAMO = 10**12
 
 
@@ -60,8 +60,28 @@ def slow_line(rate, delay):
             threading.Thread(target=pump, args=p, daemon=True).start()
 
 
+def plain_cut(seen):
+    """A home network that resets every unencrypted connection, and here also the first encrypted one."""
+    def pump(a, b):
+        try:
+            while d := a.recv(4096):
+                b.sendall(d)
+        except OSError:
+            pass
+        a.close(); b.close()
+
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', CUT)); s.listen(20)
+    while True:
+        c, _ = s.accept(); first = c.recv(4096); seen.append(first[:1] == b'\x16')
+        if len(seen) == 1 or not seen[-1]:
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0)); c.close(); continue
+        u = socket.create_connection(('127.0.0.1', NODE)); u.sendall(first)
+        for p in ((c, u), (u, c)):
+            threading.Thread(target=pump, args=p, daemon=True).start()
+
+
 def run(case):
-    import fcntl, struct
+    import fcntl
     with socket.socket() as s:  # loopback up in the new namespace
         fcntl.ioctl(s, 0x8914, struct.pack('16sh', b'lo', 0x49))
     l = C.CDLL(LIB); P, S = C.c_void_p, C.c_char_p
@@ -95,6 +115,13 @@ def run(case):
             threading.Thread(target=slow_line, args=(4000, .35), daemon=True).start()
             time.sleep(.5)
             l.camo_wallet_connect(a, f'127.0.0.1:{SLOW}'.encode(), 0)
+        if case == 'plain':
+            seen = []
+            threading.Thread(target=plain_cut, args=(seen,), daemon=True).start()
+            time.sleep(.5)
+            l.camo_wallet_connect(a, f'127.0.0.1:{CUT}'.encode(), 0)
+            ok = any(l.camo_wallet_connected(a) == 1 or time.sleep(1) for _ in range(10))
+            check(ok, 'connected after the first try was cut')
         if case == 'review':
             drop(False)
         t = time.time(); ok = l.camo_wallet_prepare(a, B, 5 * CAMO, 0, 2); took = time.time() - t
@@ -114,6 +141,8 @@ def run(case):
                 break
             time.sleep(1)
         check(l.camo_wallet_balance(b) == 5 * CAMO, 'the receiver got exactly 5')
+        if case == 'plain':
+            check(all(seen), f'all {len(seen)} connections were encrypted')
         print('PASS: ' + case, flush=True)
     finally:
         node.kill(); sys.stdout.flush()
@@ -124,7 +153,7 @@ if sys.argv[3:4] == ['--in']:
         run(sys.argv[4]); os._exit(0)
     except BaseException as e:
         print(repr(e), flush=True); os._exit(1)
-cases = {c: start(c) for c in sys.argv[3:] or ('review', 'send', 'slow')}  # side by side
+cases = {c: start(c) for c in sys.argv[3:] or ('review', 'send', 'slow', 'plain')}  # side by side
 bad = 0
 for c, p in cases.items():
     out = '\n'.join(x for x in p.communicate()[0].splitlines() if x[:4] != '2026' and x[:1] != '\x1b')

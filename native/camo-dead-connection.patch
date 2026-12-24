@@ -1,5 +1,5 @@
 diff --git a/contrib/epee/include/net/net_helper.h b/contrib/epee/include/net/net_helper.h
-index 49f3ecc..d9f9e36 100644
+index 49f3ecc..0914c10 100644
 --- a/contrib/epee/include/net/net_helper.h
 +++ b/contrib/epee/include/net/net_helper.h
 @@ -29,6 +29,12 @@
@@ -51,3 +51,19 @@ index 49f3ecc..d9f9e36 100644
  				m_deadline.cancel();
  				if (shutdown_requested())
  				{
+@@ -296,10 +324,11 @@ namespace net_utils
+ 				{
+ 					if (try_connect_result == CONNECT_NO_SSL)
+ 					{
+-						MERROR("SSL handshake failed on an autodetect connection, reconnecting without SSL");
+-						m_ssl_options.support = epee::net_utils::ssl_support_t::e_ssl_support_disabled;
+-						if (try_connect(addr, port, timeout) != CONNECT_SUCCESS)
+-							return false;
++						// Ghillie: never go on without encryption. One failed handshake (a weak signal, or a network that cuts
++						// it) would switch this client to plain HTTP for good, readable by anyone on the way and cut by some
++						// home networks. Fail instead; the next try is encrypted again.
++						MERROR("SSL handshake failed, not connecting without SSL");
++						return false;
+ 					}
+ 				}
+ 			}
