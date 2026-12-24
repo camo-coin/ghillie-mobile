@@ -2,9 +2,10 @@
 //
 // WalletService backed by CAMO's real wallet library through native/camo_wallet_ffi (dart:ffi).
 // The library's own background thread keeps the wallet in sync; this class polls it every 2 seconds.
-// Building and broadcasting a transaction can take seconds (it fetches decoys from the node), so those two calls run
-// on a background isolate, one at a time. While one runs, nothing else changes the wallet, polling pauses, and locking
-// (dispose) lets it finish before the wallet closes, so the library never works on a wallet that is already freed.
+// Every call that can wait for the node (connecting, polling, building and sending a payment, closing) runs on a
+// background isolate, so a slow connection never freezes the screen. While a payment or node change runs, nothing else
+// changes the wallet, polling pauses, and locking (dispose) lets it finish before the wallet closes, so the library
+// never works on a wallet that is already freed.
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:ffi';
@@ -88,6 +89,43 @@ String? _prepareOff(String? lib, int w, String address, int amount, int sweep, i
   return r == nullptr ? (null, l.lastError().toDartString()) : (r.toDartString(), null);
 }
 
+/// null = connected to that node (or waiting for it), else the error.
+String? _connectOff(String? lib, int w, String node) {
+  final l = _Lib(lib);
+  final p = _P.fromAddress(w);
+  if (using((a) => l.connect(p, node.toNativeUtf8(allocator: a), _untrusted)) != 1) return l.error(p).toDartString();
+  l.startRefresh(p);
+  return null;
+}
+
+typedef _State = ({bool connected, int height, int chain, int balance, int unlocked, List<String>? rows, bool saved});
+
+/// The wallet's state now; the history rows only if the height is not [lastHeight]. With [save], the wallet file is
+/// saved if the wallet is synced: iOS and Android can end the app at any time without a clean close.
+_State _pollOff(String? lib, int w, int lastHeight, bool save) {
+  final l = _Lib(lib);
+  final p = _P.fromAddress(w);
+  final connected = l.connected(p) == 1, chain = l.daemonHeight(p), height = l.height(p);
+  List<String>? rows;
+  if (height != lastHeight) {
+    l.histRefresh(p);
+    rows = [];
+    for (var i = 0; i < l.histCount(p); i++) {
+      final r = l.histRow(p, i);
+      if (r != nullptr) rows.add(r.toDartString());
+    }
+  }
+  final saved = save && connected && chain > 0 && height >= chain && l.store(p) == 1;
+  return (saved: saved, connected: connected, height: height, chain: chain, balance: l.balance(p), unlocked: l.unlocked(p), rows: rows);
+}
+
+void _closeOff(String? lib, int w) => _Lib(lib).close(_P.fromAddress(w), 1);
+
+// Started outside the class, so the closure sent to the isolate can never capture the wallet object (not sendable).
+Future<String?> _connectBg(String? lib, int w, String node) => Isolate.run(() => _connectOff(lib, w, node));
+Future<_State> _pollBg(String? lib, int w, int lastHeight, bool save) => Isolate.run(() => _pollOff(lib, w, lastHeight, save));
+Future<void> _closeBg(String? lib, int w) => Isolate.run(() => _closeOff(lib, w));
+
 // uint64 arrives as a Dart int (two's complement); convert to an unsigned BigInt
 BigInt _u64(int v) => v >= 0 ? BigInt.from(v) : BigInt.from(v) + (BigInt.one << 64);
 CamoAmount _amt(int v) => CamoAmount.atomic(_u64(v));
@@ -105,10 +143,12 @@ class FfiWallet extends WalletService {
   bool _off = false; // a background isolate is using the wallet
   int _jobs = 0;
   Future<void> _queue = Future.value();
+  Future<void>? _polling;
+  bool _saved = false; // the first sync since opening is on disk
 
-  /// Locked wallets still finishing a payment, by wallet file; opening the same file waits for them.
+  /// Locked wallets still finishing a payment or saving, by wallet file; opening the same file waits for them.
   static final Map<String, Completer<void>> _closing = {};
-  static Future<void> _closed(String path) => _closing[path]?.future ?? Future.value();
+  static Future<void> closed(String path) => _closing[path]?.future ?? Future.value();
 
   _P get _w => _disposed ? throw StateError('The wallet was locked.') : _ptr;
 
@@ -127,8 +167,9 @@ class FfiWallet extends WalletService {
   }
 
   Future<T> _offMain<T>(Future<T> Function() run) async {
-    _off = true;
+    _off = true; // no new poll starts
     try {
+      await _polling;
       return await run();
     } finally {
       _off = false;
@@ -138,8 +179,8 @@ class FfiWallet extends WalletService {
   void _close() {
     if (_freed) return; // a late call on a locked wallet must not close it twice
     _freed = true;
-    _l.close(_ptr, 1);
-    _closing.remove(_path)?.complete();
+    // saves the file and waits for the library's own sync thread, so not on the screen's thread either
+    _closeBg(_l.path, _ptr.address).whenComplete(() => _closing.remove(_path)?.complete());
   }
 
   @override
@@ -152,6 +193,7 @@ class FfiWallet extends WalletService {
   String nodeAddress;
   void Function(String node)? onNodeChanged; // the vault remembers the choice
   Timer? _timer;
+  late final Future<void> _connecting;
   SyncState _sync;
   CamoAmount _bal = CamoAmount.zero, _unl = CamoAmount.zero;
   List<TxRecord> _txs = const [];
@@ -161,58 +203,62 @@ class FfiWallet extends WalletService {
       : _sync = SyncState(connected: false, walletHeight: 0, chainHeight: 0, nodeLabel: nodeAddress);
 
   /// Opens the wallet at [path], or creates it if there is none (empty password: development and tests only).
-  static FfiWallet openOrCreate({required String libPath, required String path, required CamoNetwork network, required String node}) {
+  static Future<FfiWallet> openOrCreate({required String libPath, required String path, required CamoNetwork network, required String node}) async {
     final l = _Lib(libPath);
+    await closed(path);
     final w = using((a) {
       final p = path.toNativeUtf8(allocator: a), pw = ''.toNativeUtf8(allocator: a);
       return l.exists(p) == 1 ? l.open(p, pw, _netCode(network)) : l.create(p, pw, 'English'.toNativeUtf8(allocator: a), _netCode(network));
     });
-    return _start(l, w, path, network, node);
+    final fw = _start(l, w, path, network, node);
+    await fw._connecting;
+    return fw;
   }
 
+  /// Connects in the background: the wallet opens at once, also without a connection. A new wallet waits for
+  /// [_connecting], because its restore height (printed on the recovery sheet) comes from the node.
   static FfiWallet _start(_Lib l, _P w, String path, CamoNetwork network, String node) {
     if (w == nullptr) throw StateError(l.lastError().toDartString());
-    final ok = using((a) => l.connect(w, node.toNativeUtf8(allocator: a), _untrusted));
-    if (ok != 1) {
-      final e = l.error(w).toDartString();
-      l.close(w, 0);
-      throw StateError(e);
-    }
-    l.startRefresh(w);
     final fw = FfiWallet._(l, w, path, network, path.split('/').last, node);
-    fw._poll();
+    fw._connecting = fw._exclusive(() => fw._connect(node)).then((_) => fw._poll(), onError: (_) {});
     fw._timer = Timer.periodic(const Duration(seconds: 2), (_) => fw._poll());
     return fw;
   }
 
-  void _poll() {
+  /// Reads the wallet's state on a background isolate: asking the node can take 20 seconds on a bad connection, and
+  /// the screen must stay usable. One at a time; a payment or node change waits for the one that is running.
+  Future<void> _poll() => _polling ??= _pollOnce().whenComplete(() => _polling = null);
+
+  Future<void> _pollOnce() async {
     if (_disposed || _off) return;
-    final h = _l.height(_w), dh = _l.daemonHeight(_w);
-    _sync = SyncState(connected: _l.connected(_w) == 1, walletHeight: h, chainHeight: dh, nodeLabel: nodeAddress);
-    _bal = _amt(_l.balance(_w));
-    _unl = _amt(_l.unlocked(_w));
-    if (h != _lastHeight) {
-      _lastHeight = h;
-      _l.histRefresh(_w);
-      final rows = <TxRecord>[];
-      for (var i = 0; i < _l.histCount(_w); i++) {
-        final r = _l.histRow(_w, i);
-        if (r == nullptr) continue;
-        final f = r.toDartString().split('|');
-        rows.add(TxRecord(
-          direction: f[0] == '0' ? TxDirection.incoming : TxDirection.outgoing,
-          amount: CamoAmount.atomic(BigInt.parse(f[1])),
-          fee: CamoAmount.atomic(BigInt.parse(f[2])),
-          time: DateTime.fromMillisecondsSinceEpoch(int.parse(f[3]) * 1000),
-          confirmations: int.parse(f[4]),
-          label: f[6] == '1' ? 'Mining reward' : (f[0] == '0' ? 'Received' : 'Sent'),
-          txid: f[5],
-        ));
+    _jobs++; // the wallet can't close under this call
+    try {
+      final last = _lastHeight;
+      final r = await _pollBg(_l.path, _ptr.address, last, !_saved);
+      _saved |= r.saved;
+      if (_disposed) return;
+      _sync = SyncState(connected: r.connected, walletHeight: r.height, chainHeight: r.chain, nodeLabel: nodeAddress);
+      _bal = _amt(r.balance);
+      _unl = _amt(r.unlocked);
+      if (r.rows != null) {
+        if (_lastHeight == last) _lastHeight = r.height; // else a payment asked for a fresh history meanwhile
+        _txs = [
+          for (final f in r.rows!.map((row) => row.split('|')))
+            TxRecord(
+              direction: f[0] == '0' ? TxDirection.incoming : TxDirection.outgoing,
+              amount: CamoAmount.atomic(BigInt.parse(f[1])),
+              fee: CamoAmount.atomic(BigInt.parse(f[2])),
+              time: DateTime.fromMillisecondsSinceEpoch(int.parse(f[3]) * 1000),
+              confirmations: int.parse(f[4]),
+              label: f[6] == '1' ? 'Mining reward' : (f[0] == '0' ? 'Received' : 'Sent'),
+              txid: f[5],
+            ),
+        ]..sort((a, b) => b.time.compareTo(a.time));
       }
-      rows.sort((a, b) => b.time.compareTo(a.time));
-      _txs = rows;
+      notifyListeners();
+    } finally {
+      if (--_jobs == 0 && _disposed) _close();
     }
-    notifyListeners();
   }
 
   @override
@@ -263,12 +309,18 @@ class FfiWallet extends WalletService {
 
   @override
   Future<void> changeNode(String node) => _exclusive(() async {
-        final ok = using((a) => _l.connect(_w, node.toNativeUtf8(allocator: a), _untrusted));
-        if (ok != 1) throw StateError(_l.error(_w).toDartString());
+        await _connect(node);
+        if (_disposed) throw StateError('The wallet was locked.');
         nodeAddress = node;
         onNodeChanged?.call(node);
         _poll();
       });
+
+  Future<void> _connect(String node) async {
+    final (lib, w) = (_l.path, _w.address);
+    final err = await _offMain(() => _connectBg(lib, w, node));
+    if (err != null) throw StateError(err);
+  }
 
   String? _preparedKey; // which draft the library's pending transaction was built for
 
@@ -366,17 +418,19 @@ class FfiVault extends WalletVault {
 
   @override
   Future<(WalletService, List<String>)> create(String password) async {
-    await FfiWallet._closed(path);
+    await FfiWallet.closed(path);
     final w = using((a) => _l.create(path.toNativeUtf8(allocator: a), _secret(a, password),
         'English'.toNativeUtf8(allocator: a), _netCode(network)));
     if (w == nullptr) throw StateError(_l.lastError().toDartString());
     final words = _l.seedWords(w);
-    return (_wire(FfiWallet._start(_l, w, path, network, node)) as WalletService, words);
+    final fw = _wire(FfiWallet._start(_l, w, path, network, node));
+    await fw._connecting;
+    return (fw as WalletService, words);
   }
 
   @override
   Future<WalletService> restore(List<String> words, String password, int restoreHeight) async {
-    await FfiWallet._closed(path);
+    await FfiWallet.closed(path);
     final w = using((a) => _l.restoreSeed(path.toNativeUtf8(allocator: a), _secret(a, password),
         _secret(a, words.join(' ')), _netCode(network), restoreHeight));
     if (w == nullptr) throw StateError(_l.lastError().toDartString());
@@ -385,7 +439,7 @@ class FfiVault extends WalletVault {
 
   @override
   Future<WalletService> open(String password) async {
-    await FfiWallet._closed(path); // locked during a payment: it finishes and saves first
+    await FfiWallet.closed(path); // locked during a payment: it finishes and saves first
     final w = using((a) => _l.open(path.toNativeUtf8(allocator: a), _secret(a, password), _netCode(network)));
     if (w == nullptr) {
       final e = _l.lastError().toDartString();
