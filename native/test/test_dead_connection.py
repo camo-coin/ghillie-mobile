@@ -61,7 +61,8 @@ def slow_line(rate, delay):
 
 
 def plain_cut(seen):
-    """A home network that resets every unencrypted connection, and here also the first encrypted one."""
+    """A home network that resets every unencrypted connection and every TLS hello that names a bare
+    IP address as its server name, and here also the first good one."""
     def pump(a, b):
         try:
             while d := a.recv(4096):
@@ -72,7 +73,7 @@ def plain_cut(seen):
 
     s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', CUT)); s.listen(20)
     while True:
-        c, _ = s.accept(); first = c.recv(4096); seen.append(first[:1] == b'\x16')
+        c, _ = s.accept(); first = c.recv(4096); seen.append(first[:1] == b'\x16' and b'127.0.0.1' not in first)
         if len(seen) == 1 or not seen[-1]:
             c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack('ii', 1, 0)); c.close(); continue
         u = socket.create_connection(('127.0.0.1', NODE)); u.sendall(first)
@@ -142,7 +143,7 @@ def run(case):
             time.sleep(1)
         check(l.camo_wallet_balance(b) == 5 * CAMO, 'the receiver got exactly 5')
         if case == 'plain':
-            check(all(seen), f'all {len(seen)} connections were encrypted')
+            check(all(seen), f'all {len(seen)} connections were encrypted, no address in the hello')
         print('PASS: ' + case, flush=True)
     finally:
         node.kill(); sys.stdout.flush()

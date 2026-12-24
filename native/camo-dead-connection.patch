@@ -67,3 +67,20 @@ index 49f3ecc..0914c10 100644
  					}
  				}
  			}
+diff --git a/contrib/epee/src/net_ssl.cpp b/contrib/epee/src/net_ssl.cpp
+index dd970ee..40b43ec 100644
+--- a/contrib/epee/src/net_ssl.cpp
++++ b/contrib/epee/src/net_ssl.cpp
+@@ -505,7 +505,11 @@ void ssl_options_t::configure(
+   {
+     // in case server is doing "virtual" domains, set hostname
+     SSL* const ssl_ctx = socket.native_handle();
+-    if (type == boost::asio::ssl::stream_base::client && !host.empty() && ssl_ctx)
++    // Ghillie: a bare IP address is not a server name (RFC 6066, section 3). Browsers leave it out, and some home
++    // networks cut a handshake that has one.
++    boost::system::error_code not_an_ip;
++    boost::asio::ip::make_address(host, not_an_ip);
++    if (type == boost::asio::ssl::stream_base::client && !host.empty() && ssl_ctx && not_an_ip)
+       SSL_set_tlsext_host_name(ssl_ctx, host.c_str());
+   }
+ 
