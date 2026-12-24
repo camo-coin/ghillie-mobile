@@ -38,6 +38,15 @@ void main() {
       expect(addressHint(q, CamoNetwork.mainnet), AddressHint.wrongNetwork);
       expect(addressHint(c, CamoNetwork.stagenet), AddressHint.wrongNetwork);
     });
+    test('phones default to mainnet with the project node; test networks get their own wallet file', () {
+      expect(networkNamed(null), CamoNetwork.mainnet);
+      expect(networkNamed('nonsense'), CamoNetwork.mainnet);
+      expect(networkNamed('stagenet'), CamoNetwork.stagenet);
+      expect(suggestedNode(CamoNetwork.mainnet), '3.134.132.214:39749');
+      expect(suggestedNode(CamoNetwork.stagenet), '');
+      expect(walletFileName(CamoNetwork.mainnet), 'mainnet-wallet');
+      expect(walletFileName(CamoNetwork.stagenet), 'stagenet-wallet');
+    });
     test('monero and junk', () {
       expect(addressHint('44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A', CamoNetwork.mainnet),
           AddressHint.moneroAddress);

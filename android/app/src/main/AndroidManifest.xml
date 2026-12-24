@@ -4,7 +4,11 @@
     <!-- subscription reminders (lib/wallet/reminders.dart) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- no cloud backup or phone-to-phone copy: wallet files stay on this phone, the 25 words are the backup -->
     <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="Ghillie"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
