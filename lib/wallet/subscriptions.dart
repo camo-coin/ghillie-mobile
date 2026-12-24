@@ -109,6 +109,19 @@ class SubscriptionBook extends ChangeNotifier {
   List<Subscription> _items = [];
   List<Subscription> get items => List.unmodifiable(_items);
   bool loaded = false;
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
+  // a payment can finish after its screens are gone (see SendScreen.onSent)
+  @override
+  void notifyListeners() {
+    if (!_gone) super.notifyListeners();
+  }
 
   Future<void> load() async {
     final raw = await store.read(wallet);

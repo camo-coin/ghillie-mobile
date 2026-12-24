@@ -15,7 +15,10 @@ import '../wallet/wallet_service.dart';
 class SendScreen extends StatefulWidget {
   final WalletService wallet;
   final PaymentUri? prefill;
-  const SendScreen({super.key, required this.wallet, this.prefill});
+
+  /// Runs once the payment is out, even if this screen is already gone (the app locked, or the user went back).
+  final Future<void> Function()? onSent;
+  const SendScreen({super.key, required this.wallet, this.prefill, this.onSent});
   @override
   State<SendScreen> createState() => _SendScreenState();
 }
@@ -88,16 +91,19 @@ class _SendScreenState extends State<SendScreen> {
 
   Future<void> _review() async {
     setState(() => _busy = true);
-    final w = widget.wallet;
+    final w = widget.wallet, onSent = widget.onSent;
     try {
       final draft = await w.prepareSend(address: _address, amount: CamoAmount.tryParse(_amount.text) ?? CamoAmount.zero, sweepAll: _sweepAll, priority: _priority);
       if (!mounted) return;
       final ok = await showDialog<bool>(context: context, builder: (c) => _ConfirmDialog(draft));
       if (ok != true || !mounted) return;
       final txid = await w.commitSend(draft);
+      try {
+        await onSent?.call();
+      } catch (_) {} // the payment did go out: never report it as failed
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sent. Transaction $txid')));
-      Navigator.of(context).pop(txid); // the txid tells the caller (e.g. Subscriptions) the payment went out
+      Navigator.of(context).pop(txid);
     } on UnsupportedError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message ?? 'Not supported')));
     } catch (e) {

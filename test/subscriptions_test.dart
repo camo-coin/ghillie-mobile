@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghillie/main.dart';
@@ -6,8 +8,15 @@ import 'package:ghillie/wallet/amount.dart';
 import 'package:ghillie/wallet/demo_wallet.dart';
 import 'package:ghillie/wallet/reminders.dart';
 import 'package:ghillie/wallet/subscriptions.dart';
+import 'package:ghillie/wallet/wallet_service.dart';
 
 const miner = 'QRDxe3VEFdw3pgkqkDJwy8BCzRJxf49EwC7xCPBGchvF55si1tj45rreWb1bU1MoZp9iWaKHHQHV4gHutjkxuQrR1PN3Lxcb9';
+
+class _SlowWallet extends DemoWallet {
+  final sent = Completer<String>();
+  @override
+  Future<String> commitSend(SendDraft draft) => sent.future;
+}
 
 void main() {
   Subscription sub({int day = 10, String? paid}) =>
@@ -154,5 +163,27 @@ void main() {
     expect(find.textContaining('Next: Feb 5'), findsOneWidget);
     expect(find.textContaining('paid this month'), findsOneWidget);
     expect(find.text('Pay now'), findsOneWidget);
+  });
+
+  testWidgets('locked while the payment goes out: still marked paid, so it is not paid twice', (t) async {
+    t.view.physicalSize = const Size(600, 1000) * 3 /* wide: the test font is wider than the app's */;
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final book = SubscriptionBook('w', store: MemorySubscriptionStore()), wallet = _SlowWallet();
+    await book.load();
+    await book.put(sub(day: 5));
+    await t.pumpWidget(MaterialApp(home: SubscriptionsScreen(wallet: wallet, book: book, now: () => DateTime(2027, 1, 20))));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Pay'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('REVIEW SEND'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Send'));
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpWidget(const SizedBox()); // the app locks: every screen goes
+    book.dispose();
+    wallet.sent.complete('txid');
+    await t.pump();
+    expect(book.items.single.paidMonth, '2027-01');
   });
 }
