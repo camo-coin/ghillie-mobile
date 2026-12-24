@@ -85,6 +85,22 @@ void main() {
     expect(fake('bad'), 0);
   }, skip: skip);
 
+  test('the review reuses the payment just built for the fee; another amount builds a new one', () async {
+    final before = fake('prepares');
+    final w = await vault().open('pw');
+    await prepare(w, 31);
+    await prepare(w, 31);
+    expect(fake('prepares') - before, 1);
+    final d = await prepare(w, 32);
+    expect(fake('prepares') - before, 2);
+    await w.commitSend(d);
+    await prepare(w, 32); // sent: the same payment again is a new one
+    expect(fake('prepares') - before, 3);
+    w.dispose();
+    await tick();
+    expect(fake('bad'), 0);
+  }, skip: skip);
+
   test('a locked wallet answers without touching the library; the seed copy is wiped', () async {
     final w = await vault().open('pw');
     expect(await w.seedWords(), ['one', 'two', 'three']);
