@@ -112,12 +112,19 @@ class Phone:
     def open(self):
         """Starts the app and gets past the crosshair."""
         self.size = tuple(map(int, re.findall(r'(\d+)x(\d+)', adb('shell', 'wm', 'size'))[-1]))
+        for s in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            adb('shell', 'settings', 'put', 'global', s, '1')
         self.start()
+        time.sleep(25)
+        print('crosshair picture (colours, % black):', self.picture(), 'app:', self.pid() or 'gone')
+        # a screen that never stands still can't be read: from here on like a phone with "remove animations" on
+        for s in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            adb('shell', 'settings', 'put', 'global', s, '0')
         for i in range(24):
             t = self.text()
             if re.search('CREATE NEW WALLET|Wallet password', t):
                 return t
-            if i > 2 and not self.pid():
+            if not self.pid():
                 raise AssertionError('the app closed at the start')
             if re.search("isn't responding|keeps stopping", t):
                 print('system message:', t)
