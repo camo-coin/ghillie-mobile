@@ -152,7 +152,7 @@ class Phone:
         self.secret = True
         t0 = time.time()
         self.tap('^CREATE WALLET')
-        self.find('Your 25 words', scroll=False, seconds=120)
+        self.find('Write them on paper, in order', scroll=False, seconds=120)
         print(f'wallet created in {time.time() - t0:.0f} s')
         colours, black = self.picture()
         print(f'screenshot of the words screen: {colours} colours, {black}% black')
@@ -266,7 +266,7 @@ def main(apk, camo, work):
     except BaseException:
         print('--- picture (colours, % black):', p.picture(), 'app:', p.pid() or 'gone')
         print('--- crash log ---\n' + '\n'.join(adb('logcat', '-d', '-b', 'crash').split('\n')[-60:]))
-        print('--- app log ---\n' + '\n'.join([l[:220] for l in adb('logcat', '-d').split('\n') if re.search(r'flutter|FATAL|Fatal|ANR in|translation', l)][-40:]))
+        print('--- app log ---\n' + '\n'.join([l[:220] for l in adb('logcat', '-d').split('\n') if re.search(r'flutter|FATAL|Fatal|ANR in|ndk_translation: ', l) and ' init ' not in l][-40:]))
         raise
     finally:
         c.stop()
