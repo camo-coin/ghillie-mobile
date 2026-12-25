@@ -83,15 +83,29 @@ class Phone:
             self.fail(f'disabled: {want}')
         self.tap_at(n[2])
 
-    def type_into(self, i, s, clear=0):
-        """Text field number i on screen (from the top)."""
+    def type_into(self, i, s, clear=0, check=False):
+        """Text field number i on screen (from the top). check: read it back (the simulator can drop characters)."""
+        for _ in range(4):
+            self._type(i, s, clear)
+            if not check:
+                return
+            got = [n for n in self.nodes() if n[1].endswith('EditText')][i][0]
+            if s in got.replace('\n', ''):
+                return
+            print(f'typed {len(s)} characters, the field holds fewer: typing again')
+            clear = 120
+        self.fail('could not type into the field')
+
+    def _type(self, i, s, clear):
         f = [n for n in self.nodes() if n[1].endswith('EditText')]
         if len(f) <= i:
             self.fail(f'text field {i} missing ({len(f)} found)')
         self.tap_at(f[i][2])
         if clear:
             adb('shell', 'input', 'keyevent', '123', *['67'] * clear)
-        adb('shell', "input text '" + s.replace(' ', '%s') + "'")
+        for k in range(0, len(s), 12):
+            adb('shell', "input text '" + s[k:k + 12].replace(' ', '%s') + "'")
+            time.sleep(0.4)
         time.sleep(1)
         if 'mInputShown=true' in adb('shell', 'dumpsys', 'input_method'):
             adb('shell', 'input', 'keyevent', '111')  # closes the keyboard only
@@ -122,7 +136,7 @@ class Phone:
             adb('shell', 'settings', 'put', 'global', s, '0')
         for i in range(24):
             t = self.text()
-            if re.search('CREATE NEW WALLET|Wallet password', t):
+            if re.search('CREATE NEW WALLET|^UNLOCK$', t, re.M):
                 return t
             if not self.pid():
                 raise AssertionError('the app closed at the start')
@@ -146,7 +160,7 @@ class Phone:
             self.fail('no node field with the public node in it')
         rest = [i for i in range(len(fields)) if i != at]
         if node:
-            self.type_into(at, node, clear=40)
+            self.type_into(at, node, clear=40, check=True)
         for i in rest[:2]:
             self.type_into(i, PW)
         self.secret = True
@@ -174,6 +188,12 @@ class Phone:
         self.find('Check your paper', scroll=False)
         asked = [int(x) for x in re.findall(r'Word #(\d+)', self.text())]
         asked = list(dict.fromkeys(asked))
+        if not asked and int(adb('shell', 'getprop', 'ro.build.version.sdk')) < 36:
+            # before Android 16 the screen reader tool does not show a field's label: open the saved wallet instead
+            print('word check: labels not readable here, tested on Android 16; closing the app and unlocking')
+            adb('shell', 'am', 'force-stop', APP)
+            self.secret = False
+            return self.unlock(node)
         assert len(asked) == 3, f'asked for {len(asked)} words'
         for i, w in enumerate(asked):
             self.type_into(i, words[w])
@@ -182,6 +202,20 @@ class Phone:
         self.secret = False
         colours, black = self.picture()
         assert colours > 20 and black < 80, 'the home screen stays black after the words'
+
+    def unlock(self, node=None):
+        if not re.search('^UNLOCK$', self.open(), re.M):
+            self.fail('the wallet is gone after a restart')
+        f = self.field_texts()
+        assert len(f) == 2, f'expected a node and a password field: {f}'
+        if node and node not in f[0]:
+            self.type_into(0, node, clear=40, check=True)
+        self.type_into(1, PW)
+        self.tap('^UNLOCK$')
+        self.find('BALANCE', scroll=False, seconds=120)
+
+    def field_texts(self):
+        return [n[0] for n in self.nodes() if n[1].endswith('EditText')]
 
     def synced(self, least=0, seconds=240):
         def ok():
@@ -237,8 +271,8 @@ def main(apk, camo, work):
         step('send 1 CAMO')
         to = c.new_address()
         p.tap('^Send$')
-        p.type_into(0, to['address'])
-        p.type_into(1, '1')
+        p.type_into(0, to['address'], check=True)
+        p.type_into(1, '1', check=True)
         p.tap('REVIEW SEND')
         p.find('CONFIRM SEND', scroll=False, seconds=120)
         t = p.text()
@@ -253,11 +287,7 @@ def main(apk, camo, work):
         p.find('BALANCE', scroll=False)
         step('restart the app')
         adb('shell', 'am', 'force-stop', APP)
-        assert 'Wallet password' in p.open(), 'the wallet is gone after a restart'
-        n = len([x for x in p.nodes() if x[1].endswith('EditText')])
-        p.type_into(n - 1, PW)
-        p.tap('^UNLOCK$')
-        p.find('BALANCE', scroll=False, seconds=120)
+        p.unlock(f'10.0.2.2:{RPC}')
         p.synced(c.height() - 1)
         p.balance('3.99')  # 5 - 1 - fee
         step("CAMO's public phone node, new wallet")
