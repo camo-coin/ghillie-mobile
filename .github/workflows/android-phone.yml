@@ -19,7 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34, 36]
+        # not 30 (Android 11): its ARM translator lacks FCVTZS (scalar, single), which every 64-bit ARM phone has, and so
+        # kills Flutter apps ("Undefined instruction 0x5ea1b800"). A simulator fault: test Android 11 on a real phone.
+        api: [33, 34, 36]
     steps:
       - uses: actions/checkout@v4
       - name: the newest release app built by ci (this branch, else main), and camod
