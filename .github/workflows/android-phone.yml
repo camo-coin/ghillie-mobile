@@ -42,6 +42,7 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME=$RUNNER_TEMP/avd; mkdir -p "$ANDROID_AVD_HOME"
           B=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-${{ matrix.api }};google_apis;x86_64"
           "$B/sdkmanager" emulator platform-tools "$I" > sdk.log || { tail -5 sdk.log; exit 1; }
           echo no | "$B/avdmanager" create avd -n t -k "$I" -d pixel_6 > /dev/null
