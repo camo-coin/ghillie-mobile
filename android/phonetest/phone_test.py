@@ -196,8 +196,11 @@ class Phone:
             self.fail(f'not synced; last seen: {ok.last}')
         print(f'{m[0].strip()} after {time.time() - t0:.0f} s')
 
-    def balance(self, whole, seconds=180):
-        until(lambda: re.search(rf'BALANCE\s+{whole}\s+CAMO', re.sub(r'\s+', ' ', self.text())), f'balance {whole}', seconds, 3)
+    def balance(self, amount, seconds=180):
+        try:
+            until(lambda: re.search(rf'BALANCE {re.escape(amount)} CAMO', re.sub(r'\s+', ' ', self.text())), 'it', seconds, 3)
+        except AssertionError:
+            self.fail(f'balance is not {amount}')
 
     def back(self):
         adb('shell', 'input', 'keyevent', '4')
@@ -221,19 +224,19 @@ def main(apk, camo, work):
         step('sync')
         p.synced(c.height() - 1)
         step('receive 5 CAMO')
-        p.tap('^Receive')
+        p.tap('^Receive$')
         p.find('camo:C', seconds=90)
         addr = re.search(r'camo:(C\w{94})', p.text())[1]
         p.back()
         txid = c.pay(addr, 5 * COIN)
         c.mine(12)  # 10 blocks until it can be spent
         p.find('BALANCE', scroll=False)
-        p.balance('5')
+        p.balance('5.00')
         print('arrived:', txid[:16])
         p.synced(c.height() - 1)
         step('send 1 CAMO')
         to = c.new_address()
-        p.tap('^Send')
+        p.tap('^Send$')
         p.type_into(0, to['address'])
         p.type_into(1, '1')
         p.tap('REVIEW SEND')
@@ -256,7 +259,7 @@ def main(apk, camo, work):
         p.tap('^UNLOCK$')
         p.find('BALANCE', scroll=False, seconds=120)
         p.synced(c.height() - 1)
-        p.balance('3')  # 5 - 1 - fee
+        p.balance('3.99')  # 5 - 1 - fee
         step("CAMO's public phone node, new wallet")
         adb('shell', 'pm', 'clear', APP)
         p.open()
