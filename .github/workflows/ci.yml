@@ -69,6 +69,7 @@ jobs:
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           unzip -l "$APK" | grep lib/arm64-v8a/libcamo_wallet.so
+          if unzip -l "$APK" | grep ' lib/' | grep -v ' lib/arm64-v8a/'; then echo "libraries for other processors"; exit 1; fi
           S=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           if "$S/apksigner" verify "$APK" >/dev/null 2>&1; then echo "unexpected signature"; exit 1; fi
           "$S/aapt2" dump permissions "$APK"
