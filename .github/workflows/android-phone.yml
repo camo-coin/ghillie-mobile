@@ -1,0 +1,53 @@
+# Uses the release app on simulated Android phones: android/phonetest/phone_test.py. Signed here with a throwaway key only.
+name: android phone test
+on:
+  workflow_dispatch:
+  push:
+    paths: ['android/phonetest/**', '.github/workflows/android-phone.yml']
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+env:
+  CAMO: camo-x86_64-linux-gnu-v1.0.2
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - name: the newest release app built by ci (this branch, else main), and camod
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for B in "$GITHUB_REF_NAME" main; do
+            RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w ci.yml -b "$B" -s success -L 1 --json databaseId -q '.[0].databaseId')
+            [ -n "$RUN" ] && gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n ghillie-android-mainnet-release-unsigned -D app && echo "app from run $RUN ($B)" && break
+          done
+          sha256sum app/app-release.apk
+          gh release download v1.0.2 -R camo-coin/camo -p "$CAMO.tar.bz2" -p SHA256SUMS
+          grep " \*\?$CAMO.tar.bz2" SHA256SUMS | sha256sum -c && tar -xjf "$CAMO.tar.bz2"
+      - name: sign with a throwaway key
+        run: |
+          S=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          keytool -genkeypair -keystore t.p12 -storetype PKCS12 -storepass throwaway -alias t -keyalg RSA -keysize 2048 -dname CN=test
+          "$S/apksigner" sign --ks t.p12 --ks-pass pass:throwaway --out test.apk app/app-release.apk
+      - name: start the phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          B=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          "$B/sdkmanager" emulator platform-tools "$I" > sdk.log || { tail -5 sdk.log; exit 1; }
+          echo no | "$B/avdmanager" create avd -n t -k "$I" -d pixel_6 > /dev/null
+          export PATH=$ANDROID_HOME/platform-tools:$PATH; echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd t -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -memory 4096 -cores 4 > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          sleep 20; adb shell getprop ro.build.version.release; adb shell getprop ro.product.cpu.abilist
+      - name: use the app
+        run: python3 -u android/phonetest/phone_test.py test.apk "$CAMO" "$RUNNER_TEMP/work"
