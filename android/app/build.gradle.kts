@@ -56,6 +56,14 @@ android {
     }
 }
 
+// The wallet engine exists for arm64 only. Plugins bring small libraries for other processors too; with those inside, a
+// phone or simulator of another kind would install the release app and then crash at the start. Leave them out.
+androidComponents {
+    onVariants(selector().withBuildType("release")) {
+        it.packaging.jniLibs.excludes.addAll("lib/armeabi-v7a/**", "lib/armeabi/**", "lib/x86/**", "lib/x86_64/**")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
