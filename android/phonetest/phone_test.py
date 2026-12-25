@@ -156,7 +156,9 @@ class Phone:
         print(f'wallet created in {time.time() - t0:.0f} s')
         colours, black = self.picture()
         print(f'screenshot of the words screen: {colours} colours, {black}% black')
-        assert black > 80, 'the 25 words can be photographed by other apps'
+        # Android gives no picture at all, or a black one, while a protected window is open
+        assert colours == 0 or black > 80, 'the 25 words can be photographed by other apps'
+        assert 'SECURE' in re.search(APP + r'/\S+MainActivity[\s\S]*?fl=(.*)', adb('shell', 'dumpsys', 'window', 'windows'))[1], 'no FLAG_SECURE'
         words = {}
         for _ in range(6):
             for n in self.nodes():
